@@ -443,7 +443,7 @@ class Builder:
         return Vector(origin) + d * fallback, d
 
     def to_object(self, name, collection):
-        self.bm.verts.layers.float.remove(self.tone)
+        # (stratul „mtp_tone” rămâne în mesh: din el se coace textura cu granițe netede blană / crem)
         self.bm.normal_update()
         me = bpy.data.meshes.new(name)
         self.bm.to_mesh(me)
@@ -495,9 +495,6 @@ def body_elements(variant):
         ("cream", (0.074, -0.158, 0.198), (0.056, 0.048, 0.048), "head"),                # obrăjori pufoși
         ("cream", (-0.074, -0.158, 0.198), (0.056, 0.048, 0.048), "head"),
         ("cream", (0.0, -0.198, 0.196), (0.054, 0.045, 0.036), "head"),                  # botic
-        ("cream", (0.0, -0.2, 0.27), (0.016, 0.03, 0.034), "paint:head"),                # dunga de pe frunte
-        ("cream", (0.04, -0.19, 0.297), (0.013, 0.03, 0.009), "paint:head"),             # sprâncene-bulină
-        ("cream", (-0.04, -0.19, 0.297), (0.013, 0.03, 0.009), "paint:head"),
         ("cream", (0.0, -0.105, 0.145), (0.088, 0.06, 0.078), "spine"),                  # piept pufos
         # sub bărbie și pe gât: crem continuu de la botic până la piept (doar culoare, fără volum,
         # ca să nu rămână nicio fâșie portocalie sub cap)
@@ -508,6 +505,13 @@ def body_elements(variant):
         ("fur", (0.0, 0.205, 0.165), (0.05, 0.05, 0.048), "tail"),                       # coadă pufoasă
         ("cream", (0.0, 0.235, 0.19), (0.032, 0.032, 0.032), "tail"),
     ]
+    if variant != "Fasolica":
+        # dunga de pe frunte + sprâncenele-bulină; la Fasolică, încadrată de glugă, ieșeau ca o pată albă zimțată
+        el += [
+            ("cream", (0.0, -0.2, 0.27), (0.016, 0.03, 0.034), "paint:head"),
+            ("cream", (0.04, -0.19, 0.297), (0.013, 0.03, 0.009), "paint:head"),
+            ("cream", (-0.04, -0.19, 0.297), (0.013, 0.03, 0.009), "paint:head"),
+        ]
     for name, x, y in (("leg.FL", 0.07, -0.072), ("leg.FR", -0.07, -0.072), ("leg.BL", 0.076, 0.108), ("leg.BR", -0.076, 0.108)):
         el.append(("fur", (x, y, 0.062), (0.044, 0.044, 0.048), name))                 # lăbuțe scurte, grăsuțe
         el.append(("cream", (x, y - 0.008, 0.022), (0.044, 0.05, 0.026), name))        # „șosete” crem
@@ -1005,6 +1009,67 @@ def eval_tris(obj):
     return n
 
 
+def bake_tone_texture(mesh, key, out_dir, size=1024):
+    """Coace culoarea cățelului într-o textură <cheie>_basecolor.png. Granița blană / crem e calculată PE PIXEL din
+    câmpul neted „mtp_tone” (nu pe fețe întregi), așa că iese o curbă netedă, nu zimțată. Jocul aplică textura singur."""
+    scene = bpy.context.scene
+    me = mesh.data
+    if "mtp_tone" not in me.attributes:
+        return
+    ensure_object_mode()
+    for o in bpy.context.selected_objects:
+        o.select_set(False)
+    mesh.select_set(True)
+    bpy.context.view_layer.objects.active = mesh
+    if not me.uv_layers:
+        me.uv_layers.new(name="UVMap")
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.012)
+        bpy.ops.object.mode_set(mode="OBJECT")
+    img = bpy.data.images.new(key + "_basecolor", size, size, alpha=False)
+    img.colorspace_settings.name = "sRGB"
+    fur, cream = _mats.get("Fur"), _mats.get("Cream")
+    added = []          # (material, noduri adăugate, legătura veche a culorii de bază)
+    for slot in mesh.material_slots:
+        m = slot.material
+        if m is None or not m.node_tree:
+            continue
+        nt = m.node_tree
+        tex = nt.nodes.new("ShaderNodeTexImage"); tex.image = img
+        nt.nodes.active = tex
+        nodes = [tex]
+        old_link = None
+        bsdf = nt.nodes.get("Principled BSDF")
+        if bsdf is not None and m in (fur, cream) and fur and cream:
+            at = nt.nodes.new("ShaderNodeAttribute"); at.attribute_name = "mtp_tone"
+            gt = nt.nodes.new("ShaderNodeMath"); gt.operation = "GREATER_THAN"; gt.inputs[1].default_value = 0.0
+            mix = nt.nodes.new("ShaderNodeMix"); mix.data_type = "RGBA"
+            mix.inputs[6].default_value = cream.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value   # tone < 0 = crem
+            mix.inputs[7].default_value = fur.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value     # tone > 0 = blană
+            nt.links.new(at.outputs["Fac"], gt.inputs[0]); nt.links.new(gt.outputs[0], mix.inputs["Factor"])
+            if bsdf.inputs["Base Color"].is_linked:
+                old_link = bsdf.inputs["Base Color"].links[0].from_socket
+            nt.links.new(mix.outputs[2], bsdf.inputs["Base Color"])
+            nodes += [at, gt, mix]
+        added.append((m, nodes, old_link))
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = 4
+    bk = scene.render.bake
+    bk.use_pass_direct = False; bk.use_pass_indirect = False; bk.use_pass_color = True; bk.margin = 8
+    bpy.ops.object.bake(type="DIFFUSE", pass_filter={"COLOR"}, margin=8)
+    os.makedirs(out_dir, exist_ok=True)
+    img.filepath_raw = os.path.join(out_dir, key + "_basecolor.png"); img.file_format = "PNG"; img.save()
+    for m, nodes, old_link in added:
+        nt = m.node_tree
+        bsdf = nt.nodes.get("Principled BSDF")
+        for n in nodes:
+            nt.nodes.remove(n)
+        if old_link is not None and bsdf is not None:
+            nt.links.new(old_link, bsdf.inputs["Base Color"])
+    print("[MindThePaws] textură:", key + "_basecolor.png")
+
+
 def export_fbx(arm, mesh, path):
     ensure_object_mode()
     # Subdivision rămâne pentru aspectul moale; pentru Quest reducem temporar la EXPORT_MAX_TRIS (Decimate „collapse”
@@ -1017,6 +1082,7 @@ def export_fbx(arm, mesh, path):
             dec.decimate_type = "COLLAPSE"
             dec.ratio = EXPORT_MAX_TRIS / n
             dec.use_collapse_triangulate = True
+    bake_tone_texture(mesh, os.path.splitext(os.path.basename(path))[0], os.path.dirname(path))
     old = arm.location.copy()
     arm.location = (0, 0, 0)
     for o in bpy.context.selected_objects:

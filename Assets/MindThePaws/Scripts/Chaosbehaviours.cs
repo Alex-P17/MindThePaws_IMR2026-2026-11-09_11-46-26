@@ -59,6 +59,12 @@ namespace MindThePaws
         }
         readonly List<PopBubble> bubbles = new List<PopBubble>();
         public int PopCount { get; private set; }
+        /// De câte ori a aruncat jucătorul mingea lui Biscuit (distragere „plăcută”).
+        public int BallThrows { get; private set; }
+        /// Biscuit tocmai a lăsat mingea în fața jucătorului (true = prima dată în sesiune), ca jocul să-l anunțe prin Lumi.
+        public System.Action<bool> OnBallOffered;
+        bool ballOfferedOnce;
+        BarkerRunner barkerRun;
         [Tooltip("După câte secunde reapare o bulă spartă.")]
         public float bubbleRespawnSeconds = 5f;
         readonly List<GazeTarget> gaze = new List<GazeTarget>();
@@ -79,6 +85,7 @@ namespace MindThePaws
             frozen = false;
             puppyStage = 0;
             extrasOn = false;
+            barkerRun = null;
             for (int i = 0; i < 3; i++) petted[i] = false;
         }
 
@@ -168,9 +175,19 @@ namespace MindThePaws
                     if (types.Count > 0)
                     {
                         var decoy = Graybox.TreasureByType(types[Random.Range(0, types.Count)], false, true);
-                        decoy.transform.SetParent(go.transform, false);
-                        decoy.transform.localPosition = new Vector3(0f, 0.2f, 0.27f);
-                        decoy.transform.localScale = Vector3.one * 0.55f;
+                        if (MouthPoint(go, out Vector3 mouth, out Transform headBone))
+                        {
+                            // ținută de-a curmezișul, în bot, prinsă de osul capului (se mișcă odată cu capul)
+                            decoy.transform.SetPositionAndRotation(mouth, go.transform.rotation * Quaternion.Euler(0f, 90f, 0f));
+                            decoy.transform.localScale = Vector3.one * 0.5f;
+                            decoy.transform.SetParent(headBone, true);
+                        }
+                        else
+                        {
+                            decoy.transform.SetParent(go.transform, false);
+                            decoy.transform.localPosition = new Vector3(0f, 0.2f, 0.27f);
+                            decoy.transform.localScale = Vector3.one * 0.55f;
+                        }
                     }
                     var f = head.forward; f.y = 0f;
                     if (f.sqrMagnitude < 0.01f) f = Vector3.forward;
@@ -206,6 +223,67 @@ namespace MindThePaws
             return go.transform;
         }
 
+        /// Gura unui cățel-model: vârful botului (cel mai din față vertex al capului), puțin mai jos; plus osul capului.
+        public static bool MouthPoint(GameObject go, out Vector3 world, out Transform headBone)
+        {
+            world = default;
+            headBone = null;
+            var smr = go.GetComponentInChildren<SkinnedMeshRenderer>();
+            if (smr == null || smr.sharedMesh == null) return false;
+            var bones = smr.bones;
+            int hi = -1;
+            for (int b = 0; b < bones.Length; b++)
+                if (bones[b] != null && string.Equals(bones[b].name, "head", System.StringComparison.OrdinalIgnoreCase)) { hi = b; break; }
+            if (hi < 0)
+                for (int b = 0; b < bones.Length; b++)
+                    if (bones[b] != null && bones[b].name.ToLowerInvariant().Contains("head")) { hi = b; break; }
+            var baked = new Mesh();
+            smr.BakeMesh(baked, true);
+            var vs = baked.vertices;
+            var bw = smr.sharedMesh.boneWeights;
+            var tr = smr.transform;
+            float minY = float.MaxValue, maxY = float.MinValue;
+            var loc = new Vector3[vs.Length];
+            for (int v = 0; v < vs.Length; v++)
+            {
+                loc[v] = go.transform.InverseTransformPoint(tr.position + tr.rotation * vs[v]);
+                minY = Mathf.Min(minY, loc[v].y);
+                maxY = Mathf.Max(maxY, loc[v].y);
+            }
+            Object.Destroy(baked);
+            float h = maxY - minY;
+            int best = -1;
+            for (int v = 0; v < loc.Length; v++)
+            {
+                bool isHead = hi >= 0 && bw.Length == loc.Length
+                    ? (bw[v].boneIndex0 == hi && bw[v].weight0 > 0.5f)
+                    : loc[v].y > minY + h * 0.55f;
+                if (!isHead || Mathf.Abs(loc[v].x) > h * 0.12f) continue;
+                if (best < 0 || loc[v].z > loc[best].z) best = v;
+            }
+            // nasul (materialul „Nose”) e reperul cel mai sigur: gura e chiar sub el (ochii ies uneori mai în față decât botul)
+            var mats = smr.sharedMaterials;
+            var shared = smr.sharedMesh;
+            for (int sm = 0; sm < shared.subMeshCount && sm < mats.Length; sm++)
+            {
+                if (mats[sm] == null || !mats[sm].name.ToLowerInvariant().Contains("nose")) continue;
+                var tris = shared.GetTriangles(sm);
+                if (tris.Length == 0) break;
+                Vector3 sum = Vector3.zero;
+                foreach (int ti in tris) sum += loc[ti];
+                var nose = sum / tris.Length;
+                var mouthN = nose + new Vector3(0f, -h * 0.065f, h * 0.005f);
+                world = go.transform.TransformPoint(mouthN);
+                headBone = hi >= 0 && bones[hi] != null ? bones[hi] : go.transform;
+                return true;
+            }
+            if (best < 0) return false;
+            var mouth = loc[best] + new Vector3(0f, -h * 0.07f, -h * 0.02f);
+            world = go.transform.TransformPoint(mouth);
+            headBone = hi >= 0 && bones[hi] != null ? bones[hi] : go.transform;
+            return true;
+        }
+
         CozyLabel NameTag(Transform puppy, int i)
         {
             var tag = CozyUI.Label("NameTag_" + PuppyNames[i], PuppyNames[i], 26, CozyUI.Ink, new Color(1f, 1f, 1f, 0.88f), CollarColors[i]);
@@ -231,6 +309,25 @@ namespace MindThePaws
                 br.intensity = intensity;
                 barker.transform.position = br.InitialSpot();
                 Track(barker, 0.15f, true);
+
+                // mingea lui Biscuit: o ține în gură, din când în când ți-o aduce și te roagă s-o arunci
+                var ball = BuildBall();
+                br.ball = ball.transform;
+                Track(ball, 0f, false);
+                var ask = CozyUI.Label("BiscuitAsk", "Biscuit: „Aruncă-mi mingea!”\n<size=40>țintește mingea + pinch</size>", 30, CozyUI.Ink, new Color(1f, 0.97f, 0.9f, 0.96f), CozyUI.Gold);
+                ask.follow = barker.transform;
+                ask.followOffset = new Vector3(0f, 0.55f, 0f);
+                ask.faceTarget = head;
+                ask.gameObject.SetActive(false);
+                spawned.Add(ask.gameObject);
+                br.ask = ask;
+                br.onOffer = () =>
+                {
+                    bool first = !ballOfferedOnce;
+                    ballOfferedOnce = true;
+                    if (OnBallOffered != null) OnBallOffered(first);
+                };
+                barkerRun = br;
             }
 
             var cat = Graybox.SpiritCat("Neon Spirit Cat");
@@ -275,6 +372,51 @@ namespace MindThePaws
                     bubbles.Add(new PopBubble { go = bub, radius = 0.14f, mirage = true });
                 }
             }
+        }
+
+        static GameObject BuildBall()
+        {
+            var ball = new GameObject("BiscuitBall");
+            Graybox.Prim(PrimitiveType.Sphere, ball.transform, Vector3.zero, Vector3.one * 0.075f, Graybox.MakeMat(new Color(1f, 0.45f, 0.5f)));
+            // dungă aurie + luciu, ca o minge de jucărie
+            Graybox.Prim(PrimitiveType.Sphere, ball.transform, Vector3.zero, new Vector3(0.077f, 0.022f, 0.077f), Graybox.MakeMat(new Color(1f, 0.85f, 0.4f)));
+            Graybox.Prim(PrimitiveType.Sphere, ball.transform, new Vector3(-0.015f, 0.02f, -0.02f), Vector3.one * 0.018f, CozyFx.TransparentMat(new Color(1f, 1f, 1f, 0.75f)));
+            foreach (var c in ball.GetComponentsInChildren<Collider>()) Destroy(c);
+            return ball;
+        }
+
+        /// Raza mâinii / mouse-ului pe mingea lui Biscuit (doar când așteaptă s-o arunci). Pinch / click = aruncă.
+        public bool BallHeld => running && !frozen && barkerRun != null && barkerRun.Held;
+
+        /// Mingea ținută în mână urmează raza; întoarce true în cadrul în care a fost aruncată.
+        public bool UpdateHeldBall(Ray ray, bool holding, bool click)
+        {
+            if (!BallHeld) return false;
+            if (!barkerRun.UpdateHeld(ray, holding, click)) return false;
+            BallThrows++;
+            return true;
+        }
+
+        public bool BallUnderRay(Ray ray, bool click, out Vector3 point)
+        {
+            point = default;
+            if (!running || frozen || barkerRun == null || barkerRun.ball == null || !barkerRun.WaitingForThrow) return false;
+            var c = barkerRun.ball.position;
+            var oc = c - ray.origin;
+            float t = Vector3.Dot(oc, ray.direction);
+            if (t < 0.05f || (oc - ray.direction * t).magnitude > 0.14f) return false;
+            point = c;
+            if (click) barkerRun.Grab();
+            return true;
+        }
+
+        /// Doar pentru test (F7 în Editor): aruncă mingea ca și cum ai fi țintit-o.
+        public bool DebugThrowBall(Vector3 dir)
+        {
+            if (!running || frozen || barkerRun == null || !barkerRun.WaitingForThrow) return false;
+            if (!barkerRun.Throw(dir)) return false;
+            BallThrows++;
+            return true;
         }
 
         IEnumerator GrowIn(Transform t)
@@ -442,8 +584,10 @@ namespace MindThePaws
                 var bs = spawned[i].GetComponentsInChildren<MonoBehaviour>();
                 for (int j = 0; j < bs.Length; j++) bs[j].enabled = false;
             }
-            for (int i = 0; i < puppies.Count; i++)
-                if (puppies[i] != null) Lay(puppies[i].transform, true);
+            // la Pătura Moale haosul dispare complet (înainte cățeii adormeau pe loc, uneori chiar în fața ta);
+            // Resume() îi recreează, iar Debriefing-ul îi curăță oricum
+            for (int i = 0; i < spawned.Count; i++)
+                if (spawned[i] != null) spawned[i].SetActive(false);
         }
 
         public void Resume(float newIntensity)
@@ -664,7 +808,54 @@ namespace MindThePaws
         public float runSpeed = 1.15f;
         public Vector3 snoutLocal = new Vector3(0f, 0.21f, 0.26f);
 
-        enum S { Run, Turn, Bark, Rest }
+        // ---- mingea: Biscuit vine în fața ta, o lasă jos și așteaptă s-o arunci; apoi fuge după ea și ți-o aduce
+        public Transform ball;
+        public CozyLabel ask;
+        public System.Action onOffer;
+        public float fetchCooldownMin = 9f, fetchCooldownMax = 14f;
+        public float waitSeconds = 9f;
+        public int maxThrowsPerVisit = 3;
+        public bool WaitingForThrow => state == S.Wait && !ballInMouth && !ballFlying;
+        /// Mingea e „în mâna” jucătorului: îi urmează raza până o arunci.
+        public bool Held => state == S.Held;
+        float grabTime;
+        bool sticky;
+
+        /// Pinch / click pe minge: o iei în mână (Biscuit așteaptă, dă din coadă).
+        public bool Grab()
+        {
+            if (!WaitingForThrow) return false;
+            state = S.Held;
+            grabTime = Time.time;
+            sticky = false;
+            SetAsk(false);
+            ball.localScale = Vector3.one;
+            AudioDirector.Sfx("boop", ball.position, 0.5f, 1.4f);
+            HappyWag();
+            return true;
+        }
+
+        /// Cât ții mingea: stă în capătul razei. Când dai drumul (sau la următorul click, după un click scurt), o arunci
+        /// în direcția în care țintești. Întoarce true dacă a fost aruncată acum.
+        public bool UpdateHeld(Ray ray, bool holding, bool click)
+        {
+            if (state != S.Held || ball == null) return false;
+            ball.position = Vector3.Lerp(ball.position, ray.origin + ray.direction * 0.55f, 1f - Mathf.Exp(-20f * Time.deltaTime));
+            if (!holding && !sticky)
+            {
+                if (Time.time - grabTime < 0.25f) { sticky = true; return false; }   // click scurt: o ții până la următorul click
+                return Throw(ray.direction);
+            }
+            if (sticky && click && Time.time - grabTime > 0.2f) return Throw(ray.direction);
+            return false;
+        }
+        bool ballInMouth = true, ballFlying;
+        float fetchIn, flyT, chaseDelay, wagIn, whineIn;
+        Vector3 dropSpot, flyFrom, flyTo, backSpot;
+        int throwsThisVisit;
+        bool firstVisit;
+
+        enum S { Run, Turn, Bark, Rest, ToDrop, Wait, Held, Chase, Back }
         S state = S.Run;
         float rel, targetRel, yawRef, timer;
         bool init;
@@ -695,6 +886,114 @@ namespace MindThePaws
             rel = Random.Range(minAngle, maxAngle);
             PickTarget();
             timer = RunTime();
+            fetchIn = 0.05f;   // prima dată vine IMEDIAT cu mingea, cum începe căutarea (altfel apucai să ghicești tot înainte)
+            firstVisit = true;
+        }
+
+        float FetchCooldown()
+        {
+            return Random.Range(fetchCooldownMin, fetchCooldownMax) / Mathf.Clamp(intensity, 0.4f, 1f);
+        }
+
+        /// Un loc pe podea în fața jucătorului, ușor lateral, unde Biscuit lasă mingea.
+        Vector3 FrontSpot()
+        {
+            var f = head.forward;
+            f.y = 0f;
+            if (f.sqrMagnitude < 0.01f) f = Vector3.forward;
+            var dir = Quaternion.Euler(0f, Random.Range(-22f, 22f), 0f) * f.normalized;
+            return new Vector3(head.position.x, floorY, head.position.z) + dir * Random.Range(0.85f, 1.05f);
+        }
+
+        /// Merge spre p pe podea; întoarce true când a ajuns.
+        bool MoveTo(Vector3 p, float speed, float dt)
+        {
+            p.y = floorY;
+            var cur = new Vector3(transform.position.x, floorY, transform.position.z);
+            var move = p - cur;
+            float d = move.magnitude;
+            if (d < 0.04f)
+            {
+                transform.position = p;
+                return true;
+            }
+            var next = Vector3.MoveTowards(cur, p, speed * dt);
+            transform.position = next + Vector3.up * Mathf.Abs(Mathf.Sin(Time.time * 11f)) * 0.025f;
+            transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(move / d, Vector3.up), 10f * dt);
+            return false;
+        }
+
+        void FaceHead(float dt)
+        {
+            var to = head.position - transform.position;
+            to.y = 0f;
+            if (to.sqrMagnitude > 1e-4f)
+                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(to.normalized, Vector3.up), 6f * dt);
+        }
+
+        void SetAsk(bool on)
+        {
+            if (ask != null && ask.gameObject.activeSelf != on) ask.gameObject.SetActive(on);
+        }
+
+        void UpdateBall(float dt)
+        {
+            if (ball == null) return;
+            if (ballInMouth)
+            {
+                ball.position = transform.TransformPoint(snoutLocal + new Vector3(0f, -0.05f, 0.03f));
+                return;
+            }
+            if (!ballFlying) return;
+            flyT += dt / 0.65f;
+            float k = Mathf.Clamp01(flyT);
+            ball.position = Vector3.Lerp(flyFrom, flyTo, k) + Vector3.up * Mathf.Sin(k * Mathf.PI) * 0.55f;
+            ball.Rotate(Vector3.right, 720f * dt, Space.Self);
+            if (k >= 1f)
+            {
+                ballFlying = false;
+                ball.position = flyTo;
+                AudioDirector.Sfx("boop", flyTo, 0.5f, Random.Range(1.1f, 1.3f));
+            }
+        }
+
+        /// Aruncarea mingii în direcția în care țintești (pe orizontală), la 2–2.8 m.
+        public bool Throw(Vector3 dir)
+        {
+            if (!WaitingForThrow && state != S.Held) return false;
+            dir.y = 0f;
+            if (dir.sqrMagnitude < 1e-4f) dir = transform.forward;
+            dir.Normalize();
+            flyFrom = ball.position;
+            flyTo = new Vector3(flyFrom.x, floorY + 0.04f, flyFrom.z) + dir * Random.Range(1.4f, 2f);
+            flyT = 0f;
+            ballFlying = true;
+            ball.localScale = Vector3.one;
+            throwsThisVisit++;
+            SetAsk(false);
+            state = S.Chase;
+            chaseDelay = 0.08f;
+            AudioDirector.Sfx("boop", flyFrom, 0.7f, 1f);
+            AudioDirector.Sfx("bark_yappy", transform.TransformPoint(snoutLocal), 0.6f, 1.2f);
+            HappyWag();
+            return true;
+        }
+
+        void HappyWag()
+        {
+            var w = GetComponent<HappyWag>();
+            if (w == null) w = gameObject.AddComponent<HappyWag>();
+            w.Play();
+        }
+
+        void GoBack()
+        {
+            SetAsk(false);
+            rel = Random.Range(minAngle, maxAngle);
+            backSpot = Pos(rel);
+            throwsThisVisit = 0;
+            fetchIn = FetchCooldown();
+            state = S.Back;
         }
 
         public Vector3 InitialSpot()
@@ -723,8 +1022,90 @@ namespace MindThePaws
             Init();
             float dt = Time.deltaTime;
             yawRef = Mathf.LerpAngle(yawRef, HeadYaw(), 0.6f * dt);
+            UpdateBall(dt);
+            if (ball != null && state == S.Run)
+            {
+                fetchIn -= dt;
+                if (fetchIn <= 0f)
+                {
+                    dropSpot = FrontSpot();
+                    Debug.Log($"[MindThePaws] Biscuit pleacă să-ți aducă mingea, din {transform.position} spre {dropSpot}");
+                    // se anunță din spate: lătrat vesel + scârțâit de jucărie, apoi vine în fugă
+                    AudioDirector.Sfx("bark_yappy", transform.TransformPoint(snoutLocal), 0.8f, 1.2f);
+                    AudioDirector.Sfx("boop", transform.TransformPoint(snoutLocal), 0.6f, 1.35f);
+                    StartCoroutine(Ring(0));
+                    state = S.ToDrop;
+                }
+            }
             switch (state)
             {
+                case S.ToDrop:
+                    if (MoveTo(dropSpot, runSpeed * 2.6f, dt))
+                    {
+                        // lasă mingea în fața lui, chiar lângă tine
+                        ballInMouth = false;
+                        var p = transform.TransformPoint(new Vector3(0f, 0f, 0.3f));
+                        ball.position = new Vector3(p.x, floorY + 0.04f, p.z);
+                        AudioDirector.Sfx("bark_yappy", transform.TransformPoint(snoutLocal), 0.55f, 1.25f);
+                        HappyWag();
+                        SetAsk(true);
+                        Debug.Log($"[MindThePaws] Biscuit a adus mingea: {ball.position} (cap: {head.position})");
+                        if (onOffer != null) onOffer();
+                        state = S.Wait;
+                        timer = firstVisit ? waitSeconds + 6f : waitSeconds;   // prima dată te așteaptă mai mult
+                        firstVisit = false;
+                        wagIn = 1.5f;
+                        whineIn = 3.5f;
+                    }
+                    break;
+                case S.Held:
+                    FaceHead(dt);
+                    wagIn -= dt;
+                    if (wagIn <= 0f) { HappyWag(); wagIn = 1.6f; }
+                    break;
+                case S.Wait:
+                    FaceHead(dt);
+                    // mingea „respiră” ușor, ca să se vadă că poate fi aruncată
+                    ball.localScale = Vector3.one * (1f + 0.15f * (0.5f + 0.5f * Mathf.Sin(Time.time * 6f)));
+                    timer -= dt;
+                    wagIn -= dt;
+                    whineIn -= dt;
+                    if (wagIn <= 0f) { HappyWag(); wagIn = 2.2f; }
+                    if (whineIn <= 0f)
+                    {
+                        AudioDirector.Sfx("whine", transform.TransformPoint(snoutLocal), 0.35f, Random.Range(1.05f, 1.2f));
+                        whineIn = 4f;
+                    }
+                    if (timer <= 0f)
+                    {
+                        // nu i-ai aruncat-o: o ia înapoi și pleacă (fără supărare)
+                        ball.localScale = Vector3.one;
+                        ballInMouth = true;
+                        GoBack();
+                    }
+                    break;
+                case S.Chase:
+                    chaseDelay -= dt;
+                    if (chaseDelay > 0f) { FaceHead(dt); break; }
+                    if (MoveTo(ball.position, runSpeed * 2.8f, dt) && !ballFlying)
+                    {
+                        ballInMouth = true;
+                        if (throwsThisVisit >= maxThrowsPerVisit) GoBack();
+                        else
+                        {
+                            dropSpot = FrontSpot();
+                            state = S.ToDrop;
+                        }
+                    }
+                    break;
+                case S.Back:
+                    if (MoveTo(backSpot, runSpeed, dt))
+                    {
+                        PickTarget();
+                        timer = RunTime();
+                        state = S.Run;
+                    }
+                    break;
                 case S.Run:
                 {
                     float angSpeed = runSpeed * Mathf.Clamp(intensity, 0.4f, 1f) / radius * Mathf.Rad2Deg;

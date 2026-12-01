@@ -111,4 +111,31 @@ namespace MindThePaws
             }
         }
     }
+
+    /// <summary>
+    /// Pendul: o piesă a unui model (ex. steaua din felinarul-lună, „Lantern_swing”) se leagănă încet în jurul punctului
+    /// de prindere (pivotul piesei), în planul modelului. Se adaugă singur din AutoAssetLoader pentru piesele „*_swing”.
+    /// </summary>
+    public sealed class PendulumSwing : MonoBehaviour
+    {
+        public float amplitude = 11f;      // grade
+        public float period = 2.4f;        // secunde pentru o oscilație completă
+        Quaternion baseRot;
+        float phase;
+
+        void Awake()
+        {
+            baseRot = transform.localRotation;
+            phase = Random.value * Mathf.PI * 2f;
+            period *= Random.Range(0.9f, 1.15f);
+        }
+
+        void Update()
+        {
+            float a = Mathf.Sin(phase + Time.time * Mathf.PI * 2f / period) * amplitude;
+            // + o mică „răsucire” pe verticală, ca o stea care atârnă pe un lănțișor
+            float twist = Mathf.Sin(phase * 1.7f + Time.time * 1.3f) * 6f;
+            transform.localRotation = baseRot * Quaternion.Euler(0f, twist, a);
+        }
+    }
 }

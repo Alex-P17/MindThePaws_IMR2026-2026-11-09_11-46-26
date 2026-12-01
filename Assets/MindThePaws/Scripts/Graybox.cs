@@ -280,17 +280,22 @@ namespace MindThePaws
                 if (isGhost) CozyFx.ApplyGhost(go, 0.5f);
             }
             if (isGhost) CozyAnimator.Attach(go, CozyMotion.Pulse);
-            else if (typeId == "lantern") CozyAnimator.Attach(go, CozyMotion.Hover, 0.6f);
+            // felinarul procedural (fără model) plutește; modelul 3D are soclu și stă pe masă
+            else if (typeId == "lantern" && go.transform.Find("Model_lantern") == null)CozyAnimator.Attach(go, CozyMotion.Hover, 0.6f);
             return go;
         }
 
-        /// Obiectele plate (cheile, jurnalul) se culcă pe suprafață când sunt lăsate jos; în mână / ca previzualizare stau în picioare.
-        public static bool LiesFlat(string typeId) => typeId == "keys" || typeId == "diary";
+        /// Obiectele plate (cheile, jurnalul, mănușa) se culcă pe suprafață când sunt lăsate jos; în mână / ca previzualizare
+        /// stau în picioare. Ochelarii (pe brațe) și felinarul stau oricum în picioare pe masă.
+        public static bool LiesFlat(string typeId) => typeId == "keys" || typeId == "diary" || typeId == "glove";
+
+        /// Cât se rotește (în jurul verticalei) un obiect culcat: mănușa stă cu degetele într-o parte (nu cu manșeta spre tine).
+        public static float LieYaw(string typeId) => typeId == "glove" ? 80f : 0f;
 
         /// Culcă (sau ridică la loc) un obiect-model creat de AutoAssetLoader: fața din față (+Z) în sus, partea de sus
         /// spre spate (departe de jucător, care îl vede „drept”), cu cel mai de jos punct pe suprafață și centrat pe pivot.
         /// Nu face nimic pentru obiectele procedurale (fără „Model_*”).
-        public static void SetLying(GameObject go, bool lying)
+        public static void SetLying(GameObject go, bool lying, float yawDeg = 0f)
         {
             if (go == null) return;
             var root = go.transform;
@@ -311,7 +316,7 @@ namespace MindThePaws
             root.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
             root.localScale = Vector3.one;
             pose.localPosition = Vector3.zero;
-            pose.localRotation = lying ? Quaternion.FromToRotation(Vector3.forward, Vector3.up) : Quaternion.identity;
+            pose.localRotation = lying ? Quaternion.Euler(0f, yawDeg, 0f) * Quaternion.FromToRotation(Vector3.forward, Vector3.up) : Quaternion.identity;
             bool has = false;
             var b = new Bounds();
             foreach (var r in pose.GetComponentsInChildren<Renderer>(true))

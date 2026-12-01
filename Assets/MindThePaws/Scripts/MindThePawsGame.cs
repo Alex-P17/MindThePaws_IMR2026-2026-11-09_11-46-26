@@ -178,6 +178,7 @@ namespace MindThePaws
 
         // „Ceai cu Lumi”: ceainic, ceașcă și calibrarea pulsului de calm
         GameObject kettle, teaCup;
+        readonly List<GameObject> debugProps = new List<GameObject>();   // F9 (doar în Editor)
         bool cupActive, cupClicked, cupHover, cupHolding;
         bool holdNow;   // pinch / trigger / click stânga ȚINUT apăsat în acest cadru
         [Tooltip("Cât timp trebuie ținută ceașca (pinch / click ținut) ca să se măsoare pulsul de calm.")]
@@ -272,6 +273,10 @@ namespace MindThePaws
 
             chaos = GetComponent<ChaosBehaviours>();
             if (chaos == null) chaos = gameObject.AddComponent<ChaosBehaviours>();
+            // Biscuit îți aduce mingea: Lumi explică prima dată ce poți face (altfel părea că apare din senin)
+            chaos.OnBallOffered = first => Note(first
+                ? "Biscuit ți-a adus mingea și vrea să te joci!\n<size=44>Țintește mingea și fă pinch ca s-o arunci, sau caută mai departe: nu se supără.</size>"
+                : "Biscuit vrea iar să-i arunci mingea!", first ? 7f : 3.5f);
             chaos.bubbleCount = bubbleCount;
 
             safety = GetComponent<SafetyBlanket>();
@@ -488,6 +493,22 @@ namespace MindThePaws
             }
             else if (hasAim && needAim)
             {
+                // mingea lui Biscuit, ținută în mână: urmează raza; dai drumul (sau click, după un click scurt) = o arunci încotro țintești
+                if (state == State.Guess && ChaosThisRound && chaos.BallHeld)
+                {
+                    if (chaos.UpdateHeldBall(ray, holdNow, click)) logger.LogEvent("ball_throw", "total=" + chaos.BallThrows);
+                    pawGhost.SetActive(false);
+                    DrawAim(true, ray, ray.GetPoint(0.55f), true);
+                    return;
+                }
+                // Biscuit îți aduce mingea: pinch / click pe minge = o iei în mână
+                if (state == State.Guess && ChaosThisRound && chaos.Running && chaos.BallUnderRay(ray, click, out Vector3 ballPoint))
+                {
+                    pawGhost.SetActive(false);
+                    DrawAim(true, ray, ballPoint, true);
+                    if (click) logger.LogEvent("ball_grab", "");
+                    return;
+                }
                 // Ziua cu Zoomies: bulele de săpun din fața ochilor se sparg la atingere („Pop!”)
                 if (state == State.Guess && ChaosThisRound && chaos.Running && chaos.PopUnderRay(ray, click, out Vector3 bubblePoint))
                 {
@@ -841,7 +862,7 @@ namespace MindThePaws
             if (ChaosThisRound)
             {
                 state = State.Distract;
-                phaseName = "Cățeii vor atenție";
+                phaseName = "3 căței vor atenție";
                 SetMood(CozyMood.Chaos);
                 chaos.bubbleCount = bubbleCount;
                 chaos.Begin(head, FloorY(), new List<Vector3>(hiddenPos), new List<string>(CurrentSet), chaosIntensity);
@@ -891,14 +912,14 @@ namespace MindThePaws
                 string where = angle < 35f ? "în fața ta" : angle > 100f ? "în spatele tău" : (Vector3.Dot(head.right, to) > 0 ? "în dreapta" : "în stânga");
                 lumiLine = petHover
                     ? $"Acum! Fă pinch ca să-l mângâi pe {name}."
-                    : $"{name} „{role}” vrea atenție ({i + 1}/3)!\n<size=48>E {where}: atinge-l cu raza și fă pinch / click.</size>";
+                    : $"{name} „{role}” vrea atenție! (cățelul {i + 1} din 3)\n<size=48>E {where}: atinge-l cu raza și fă pinch / click.</size>";
                 yield return null;
             }
             petIndex = -1;
             chaos.Highlight(i, false);
             chaos.MarkPetted(i);
             chaos.Celebrate(i);
-            lumiLine = $"{name} e fericit și dă din codiță! ({i + 1}/3)";
+            lumiLine = i < 2 ? $"{name} e fericit și dă din codiță! Mai vine un cățel..." : $"{name} e fericit! Toți cei 3 căței au primit atenție.";
             yield return new WaitForSeconds(0.9f);
         }
 
@@ -1077,7 +1098,7 @@ namespace MindThePaws
             treasures[i].transform.SetPositionAndRotation(point, facing);
             treasures[i].transform.localScale = Vector3.one;
             treasures[i].SetActive(true);                     // (activ înainte de culcare: bounds-urile renderelor inactive sunt goale)
-            if (Graybox.LiesFlat(CurrentSet[i])) Graybox.SetLying(treasures[i], true);   // cheile / jurnalul: culcate pe birou
+            if (Graybox.LiesFlat(CurrentSet[i])) Graybox.SetLying(treasures[i], true, Graybox.LieYaw(CurrentSet[i]));   // cheile / jurnalul: culcate pe birou
             StartCoroutine(ScaleBounce(treasures[i].transform, 0.4f, 1f, 0.3f));
             atmosphere.Sparkle(point, Graybox.TreasureColor(CurrentSet[i]));
             AudioDirector.Sfx("place", point, 0.9f, 0.95f + 0.08f * i);
@@ -1125,6 +1146,14 @@ namespace MindThePaws
             memTask.Begin(head, new List<Vector3>(hiddenPos), seconds);
         }
 
+#if UNITY_EDITOR
+        IEnumerator DebugEnterBakery()
+        {
+            yield return new WaitForSeconds(1.2f);
+            if (memTask is MoonBakeryTask mb) mb.DebugEnter();
+        }
+#endif
+
         void DestroyMemTask()
         {
             if (memTask != null)
@@ -1171,6 +1200,59 @@ namespace MindThePaws
             if (!keyboardShortcuts || Keyboard.current == null) return;
             var kb = Keyboard.current;
             if (kb.f1Key.wasPressedThisFrame) debugOverlay = !debugOverlay;
+#if UNITY_EDITOR
+            // scurtături de test, doar în Editor: F6 = tot haosul acum (căței, pisică, bule, Biscuit cu mingea),
+            // F7 = aruncă mingea lui Biscuit (când o așteaptă), F8 = sari direct în Grădina Amintirilor
+            if (kb.f6Key.wasPressedThisFrame && head != null)
+            {
+                var f = head.forward; f.y = 0f;
+                if (f.sqrMagnitude < 0.01f) f = Vector3.forward;
+                f.Normalize();
+                var pos = new List<Vector3>();
+                for (int i = 0; i < Items; i++)
+                    pos.Add(new Vector3(head.position.x, FloorY(), head.position.z) + Quaternion.Euler(0f, (i - 1) * 50f, 0f) * f * 1.6f);
+                chaos.bubbleCount = bubbleCount;
+                chaos.BeginAll(head, FloorY(), pos, new List<string>(SetFor(2)), 1f);
+                SetMood(CozyMood.Chaos);
+                ShowToast("Test: haos complet (F7 = aruncă mingea)");
+            }
+            if (kb.f7Key.wasPressedThisFrame && chaos.DebugThrowBall(head.forward)) ShowToast("Test: mingea a zburat!");
+            if (kb.f8Key.wasPressedThisFrame)
+            {
+                chaos.Clear();
+                EnterDebriefing();
+            }
+            // F10 = deschide direct Brutăria Lunii (ca să vezi decorul)
+            if (kb.f10Key.wasPressedThisFrame && head != null && memTask == null)
+            {
+                CreateMemTask(MemoryTaskKind.Bakery, 90f);
+                StartCoroutine(DebugEnterBakery());
+            }
+            // F9 = comorile din runda 2 așezate în fața ta, ca pe o masă (din nou F9 = le ascunde)
+            if (kb.f9Key.wasPressedThisFrame && head != null)
+            {
+                bool had = debugProps.Count > 0;
+                foreach (var g in debugProps) if (g != null) Destroy(g);
+                debugProps.Clear();
+                if (!had)
+                {
+                    var f = head.forward; f.y = 0f;
+                    if (f.sqrMagnitude < 0.01f) f = Vector3.forward;
+                    f.Normalize();
+                    var r = Vector3.Cross(Vector3.up, f);
+                    var set = SetFor(2);
+                    for (int i = 0; i < set.Length; i++)
+                    {
+                        var p = head.position + f * 0.55f + r * ((i - 1) * 0.2f) + Vector3.down * 0.3f;
+                        var g = Graybox.TreasureByType(set[i], false, false);
+                        g.transform.SetPositionAndRotation(p, YawTowardsHead(p));
+                        if (Graybox.LiesFlat(set[i])) Graybox.SetLying(g, true, Graybox.LieYaw(set[i]));
+                        debugProps.Add(g);
+                    }
+                    ShowToast("Test: comorile din runda 2 (F9 = ascunde)");
+                }
+            }
+#endif
             MemoryTaskMode? m = null;
             bool active = memTask != null && !memTask.Finished;
             if (kb.digit1Key.wasPressedThisFrame || kb.numpad1Key.wasPressedThisFrame) m = MemoryTaskMode.Constellation;
@@ -1342,9 +1424,10 @@ namespace MindThePaws
             StartCoroutine(ScaleBounce(treasures[i].transform, 0f, 1f, 0.35f));
             atmosphere.Sparkle(hiddenPos[i], Graybox.TreasureColor(CurrentSet[i]));
             AudioDirector.Sfx("chime", hiddenPos[i], 0.35f, 1.1f + 0.1f * i);
+            // linia de eroare rămâne ascunsă: drumul e arătat doar de lăbuțe
             if (errorLines[i] != null)
             {
-                errorLines[i].enabled = true;
+                errorLines[i].enabled = false;
                 errorLines[i].SetPosition(0, guessPos[i] + Vector3.up * 0.01f);
                 errorLines[i].SetPosition(1, hiddenPos[i] + Vector3.up * 0.01f);
             }
@@ -2707,6 +2790,20 @@ namespace MindThePaws
         {
 #if UNITY_EDITOR && ENABLE_INPUT_SYSTEM
             if (UnityEngine.XR.XRSettings.isDeviceActive || Mouse.current == null || cameraRig == null) return;
+            // săgețile rotesc și ele privirea (util pe laptop fără mouse)
+            var kb = Keyboard.current;
+            if (kb != null)
+            {
+                float s = 70f * Time.unscaledDeltaTime;
+                float kx = (kb.rightArrowKey.isPressed ? 1f : 0f) - (kb.leftArrowKey.isPressed ? 1f : 0f);
+                float ky = (kb.upArrowKey.isPressed ? 1f : 0f) - (kb.downArrowKey.isPressed ? 1f : 0f);
+                if (kx != 0f || ky != 0f)
+                {
+                    lookYaw += kx * s;
+                    lookPitch = Mathf.Clamp(lookPitch - ky * s, -80f, 80f);
+                    cameraRig.transform.rotation = Quaternion.Euler(lookPitch, lookYaw, 0f);
+                }
+            }
             if (!Mouse.current.rightButton.isPressed) return;
             var d = Mouse.current.delta.ReadValue() * 0.15f;
             lookYaw += d.x;

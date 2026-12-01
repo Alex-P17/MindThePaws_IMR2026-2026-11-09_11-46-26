@@ -36,12 +36,22 @@ namespace MindThePaws
         GameObject wristOrb;
         GameObject hudRoot;
         Transform hudOrb;
-        GameObject breath;
-        CozyLabel breathText;
-        readonly GameObject[] buttons = new GameObject[3];
-        readonly CozyLabel[] buttonLabels = new CozyLabel[3];
+        // cardul cozy al Păturii Moi: respirația, apoi meniul cu 3 opțiuni
+        const float CardW = 900f, CardH = 800f, CardDistance = 0.9f;
         static readonly int[] ChoiceOfButton = { ChoiceContinue, ChoiceGentler, ChoiceDebrief };
-        CozyLabel promptText;
+        static readonly Color[] ChoiceColors = { CozyThemeArt.Turquoise, CozyThemeArt.PinkPill, new Color(0.8f, 0.76f, 1f) };
+        Canvas card;
+        RectTransform cardRoot, breathArea, breathCircle, breathGlow;
+        CanvasGroup cardGroup;
+        BoxCollider cardHit;
+        UnityEngine.UI.Text cardKicker, cardTitle, cardBody, cardHint;
+        readonly RectTransform[] choiceBtns = new RectTransform[3];
+        readonly CozyUI.Panel[] choicePanels = new CozyUI.Panel[3];
+        readonly BoxCollider[] choiceHit = new BoxCollider[3];
+        readonly float[] choiceHover = new float[3];
+        float cardAlpha, choiceShownAt;
+        static Material onTopMat;
+        bool cardSnap, cardRecenter;
         bool skip;
         int choice;
 
@@ -170,87 +180,190 @@ namespace MindThePaws
             return f.normalized;
         }
 
-        Vector3 BreathTarget()
-        {
-            return head.position + FlatForward() * 1f + Vector3.down * 0.1f;
-        }
-
         IEnumerator Sequence()
         {
-            breath = new GameObject("BreathBubble");
-            Graybox.Prim(PrimitiveType.Sphere, breath.transform, Vector3.zero, Vector3.one, Graybox.MakeMat(Gold));
-            breathText = CozyUI.Label("BreathText", "", 44, CozyUI.Ink, CozyUI.MoodFill(CozyMood.Blanket), CozyUI.Gold, 620f);
-            breath.transform.position = BreathTarget();
-            breath.transform.localScale = Vector3.one * 0.12f;
+            BuildCard();
+            ShowBreathing(true);
             for (int c = 0; c < breatheCycles && !skip; c++)
             {
                 yield return Breathe(true, c);
                 if (skip) break;
                 yield return Breathe(false, c);
             }
-            Destroy(breath);
-            Destroy(breathText.gameObject);
-            BuildChoice();
+            ShowBreathing(false);
+            choiceShownAt = Time.unscaledTime;
             Choosing = true;
             while (choice == 0) yield return null;
             Choosing = false;
             Hovering = false;
-            DestroyChoice();
+            AudioDirector.Sfx2D("chime", 0.5f, 1.1f);
+            DestroyCard();
             Running = false;
             if (onFinish != null) onFinish(choice);
         }
 
         IEnumerator Breathe(bool inhale, int cycle)
         {
+            cardKicker.text = "Pătura Moale  ·  " + (cycle + 1) + "/" + breatheCycles;
+            cardTitle.text = inhale ? "Inspiră..." : "Expiră...";
             for (float e = 0f; e < breatheSeconds && !skip; e += Time.unscaledDeltaTime)
             {
                 float k = Mathf.Clamp01(e / breatheSeconds);
                 k = k * k * (3f - 2f * k);
-                float s = inhale ? Mathf.Lerp(0.12f, 0.3f, k) : Mathf.Lerp(0.3f, 0.12f, k);
-                breath.transform.localScale = Vector3.one * s;
-                breath.transform.position = Vector3.Lerp(breath.transform.position, BreathTarget(), Mathf.Clamp01(5f * Time.unscaledDeltaTime));
-                breathText.transform.position = breath.transform.position + Vector3.up * (s * 0.5f + 0.06f);
-                breathText.transform.rotation = Quaternion.LookRotation(breathText.transform.position - head.position, Vector3.up);
-                breathText.text = (inhale ? "Inspiră..." : "Expiră...") + "\n<size=40>" + (cycle + 1) + "/" + breatheCycles + "  ·  pinch = sari peste</size>";
+                float s = inhale ? Mathf.Lerp(0.45f, 1f, k) : Mathf.Lerp(1f, 0.45f, k);
+                breathCircle.localScale = Vector3.one * s;
+                breathGlow.localScale = Vector3.one * (0.55f + 0.6f * s);
                 yield return null;
             }
         }
 
-        void BuildChoice()
+        // ------------------------------------------------------------ cardul cozy (respirație + meniu)
+
+        static RectTransform AtTop(RectTransform rt, float y, float w, float h)
         {
-            var f = FlatForward();
-            var r = Vector3.Cross(Vector3.up, f);
-            var basePos = head.position + f * 0.9f + Vector3.down * 0.08f;
-            string[] names = { "Continuă\n<size=40>(la fel ca înainte)</size>", "Haos mai blând\n<size=40>(o treaptă mai puțin)</size>", "Mergi la\n<size=40>Debriefing</size>" };
-            Color[] cols = { new Color(0.55f, 0.9f, 0.6f), new Color(1f, 0.78f, 0.86f), new Color(0.6f, 0.75f, 1f) };
-            for (int i = 0; i < buttons.Length; i++)
-            {
-                var b = new GameObject("BlanketChoice" + i);
-                Graybox.Prim(PrimitiveType.Sphere, b.transform, Vector3.zero, Vector3.one, Graybox.MakeMat(cols[i]));
-                b.transform.position = basePos + r * ((i - 1) * 0.36f);
-                b.transform.localScale = Vector3.one * 0.12f;
-                buttons[i] = b;
-                var tm = CozyUI.Label("BlanketChoiceText" + i, names[i], 38, CozyUI.Ink, CozyUI.Cream, cols[i]);
-                tm.transform.position = b.transform.position + Vector3.up * 0.13f;
-                tm.transform.rotation = Quaternion.LookRotation(tm.transform.position - head.position, Vector3.up);
-                buttonLabels[i] = tm;
-            }
-            promptText = CozyUI.Label("BlanketPrompt", "Respirăm împreună.\nCe vrei să facem acum?", 42, CozyUI.Ink, CozyUI.MoodFill(CozyMood.Blanket), CozyUI.Gold);
-            promptText.transform.position = basePos + Vector3.up * 0.3f;
-            promptText.transform.rotation = Quaternion.LookRotation(promptText.transform.position - head.position, Vector3.up);
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 1f);
+            rt.pivot = new Vector2(0.5f, 1f);
+            rt.anchoredPosition = new Vector2(0f, -y);
+            rt.sizeDelta = new Vector2(w, h);
+            return rt;
         }
 
-        void DestroyChoice()
+        void BuildCard()
         {
-            for (int i = 0; i < buttons.Length; i++)
+            DestroyCard();
+            card = CozyUI.MakeCanvas("BlanketCard", null, new Vector2(CardW, CardH), 40);
+            cardRoot = (RectTransform)card.transform;
+            cardGroup = card.gameObject.AddComponent<CanvasGroup>();
+            cardGroup.alpha = 0f;
+            cardAlpha = 0f;
+            CozyUI.MakeCard(cardRoot, Color.white, true, 1f);
+            cardHit = CozyUI.AttachHitbox(cardRoot, 0f);
+
+            cardKicker = CozyUI.Txt("Kicker", cardRoot, "Pătura Moale", 28, new Color(0.78f, 0.56f, 0.18f), TextAnchor.MiddleCenter, FontStyle.Bold);
+            AtTop(cardKicker.rectTransform, 62f, CardW - 120f, 40f);
+            cardTitle = CozyUI.Txt("Title", cardRoot, "Respirăm împreună", 56, CozyUI.Ink, TextAnchor.MiddleCenter, FontStyle.Bold);
+            AtTop(cardTitle.rectTransform, 104f, CardW - 120f, 76f);
+            cardBody = CozyUI.Txt("Body", cardRoot, "Ești în siguranță. Ce vrei să facem acum?", 34, CozyUI.InkSoft, TextAnchor.MiddleCenter);
+            AtTop(cardBody.rectTransform, 186f, CardW - 140f, 56f);
+
+            // respirația: un cerc auriu care crește și scade, cu un halou moale în spate
+            breathArea = CozyUI.Rect("Breath", cardRoot, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -30f), new Vector2(480f, 480f));
+            var glow2 = CozyUI.Img("GlowOuter", breathArea, CozyUI.Circle, new Color(1f, 0.85f, 0.5f, 0.18f), false);
+            breathGlow = glow2.rectTransform;
+            breathGlow.sizeDelta = new Vector2(480f, 480f);
+            var glow1 = CozyUI.Img("GlowInner", breathGlow, CozyUI.Circle, new Color(1f, 0.85f, 0.5f, 0.28f), false);
+            glow1.rectTransform.sizeDelta = new Vector2(380f, 380f);
+            var core = CozyUI.Img("Core", breathArea, CozyUI.Circle, CozyUI.Gold, false);
+            breathCircle = core.rectTransform;
+            breathCircle.sizeDelta = new Vector2(300f, 300f);
+            var shine = CozyUI.Img("Shine", breathCircle, CozyUI.Circle, new Color(1f, 1f, 1f, 0.45f), false);
+            shine.rectTransform.sizeDelta = new Vector2(78f, 78f);
+            shine.rectTransform.anchoredPosition = new Vector2(-62f, 68f);
+
+            // meniul: 3 butoane-pastilă, unul sub altul
+            string[] titles = { "Continuă", "Haos mai blând", "Mergi la Debriefing" };
+            string[] subs = { "la fel ca înainte", "o treaptă mai puțin", "încheiem jocul aici" };
+            for (int i = 0; i < 3; i++)
             {
-                if (buttons[i] != null) Destroy(buttons[i]);
-                if (buttonLabels[i] != null) Destroy(buttonLabels[i].gameObject);
-                buttons[i] = null;
-                buttonLabels[i] = null;
+                var b = AtTop(CozyUI.Rect("Choice" + i, cardRoot, Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero), 268f + i * 150f, 660f, 124f);
+                choicePanels[i] = CozyUI.MakePill(b, ChoiceColors[i], 1f);
+                var t = CozyUI.Txt("Label", b, titles[i], 40, CozyUI.Ink, TextAnchor.MiddleCenter, FontStyle.Bold);
+                AtTop(t.rectTransform, 16f, 600f, 54f);
+                var s = CozyUI.Txt("Sub", b, subs[i], 24, CozyUI.InkSoft, TextAnchor.MiddleCenter);
+                AtTop(s.rectTransform, 70f, 600f, 36f);
+                choiceHit[i] = CozyUI.AttachHitbox(b, 12f);
+                choiceBtns[i] = b;
+                choiceHover[i] = 0f;
             }
-            if (promptText != null) Destroy(promptText.gameObject);
-            promptText = null;
+
+            cardHint = CozyUI.Txt("Hint", cardRoot, "", 22, new Color(0.6f, 0.55f, 0.68f), TextAnchor.MiddleCenter);
+            cardHint.rectTransform.anchorMin = cardHint.rectTransform.anchorMax = new Vector2(0.5f, 0f);
+            cardHint.rectTransform.pivot = new Vector2(0.5f, 0f);
+            cardHint.rectTransform.anchoredPosition = new Vector2(0f, 40f);
+            cardHint.rectTransform.sizeDelta = new Vector2(CardW - 120f, 34f);
+
+            // cardul se desenează peste tot ce e în scenă (ceainic, grădină, mobilă virtuală): nu-l mai acoperă nimic
+            if (onTopMat == null)
+            {
+                onTopMat = new Material(Canvas.GetDefaultCanvasMaterial());
+                onTopMat.SetInt("unity_GUIZTestMode", (int)UnityEngine.Rendering.CompareFunction.Always);
+            }
+            foreach (var g in card.GetComponentsInChildren<UnityEngine.UI.Graphic>(true)) g.material = onTopMat;
+
+            cardSnap = true;
+            PlaceCard(0f);
+        }
+
+        void ShowBreathing(bool breathing)
+        {
+            if (card == null) return;
+            breathArea.gameObject.SetActive(breathing);
+            cardBody.gameObject.SetActive(!breathing);
+            for (int i = 0; i < 3; i++) choiceBtns[i].gameObject.SetActive(!breathing);
+            if (breathing)
+            {
+                cardHint.text = "pinch / click = sari peste";
+            }
+            else
+            {
+                cardKicker.text = "Pătura Moale";
+                cardTitle.text = "Respirăm împreună";
+                cardHint.text = "pinch / click pe o opțiune";
+            }
+        }
+
+        void PlaceCard(float dt)
+        {
+            if (card == null || head == null) return;
+            var f = FlatForward();
+            var target = head.position + f * CardDistance + Vector3.down * 0.05f;
+            if (cardSnap)
+            {
+                cardRoot.position = target;
+                cardSnap = false;
+            }
+            else
+            {
+                // urmărire leneșă, ca la celelalte carduri: se mută doar dacă te întorci mult
+                var toCard = cardRoot.position - head.position;
+                if (Vector3.Angle(head.forward, toCard) > 28f || Mathf.Abs(toCard.magnitude - CardDistance) > 0.4f) cardRecenter = true;
+                if (cardRecenter)
+                {
+                    cardRoot.position = Vector3.Lerp(cardRoot.position, target, 1f - Mathf.Exp(-3.5f * dt));
+                    if ((cardRoot.position - target).sqrMagnitude < 0.0004f) cardRecenter = false;
+                }
+            }
+            var d = cardRoot.position - head.position;
+            if (d.sqrMagnitude > 1e-6f) cardRoot.rotation = Quaternion.LookRotation(d.normalized, Vector3.up);
+        }
+
+        void LateUpdate()
+        {
+            if (card == null) return;
+            float dt = Time.unscaledDeltaTime;
+            cardAlpha = Mathf.MoveTowards(cardAlpha, 1f, dt * 4f);
+            cardGroup.alpha = cardAlpha;
+            cardRoot.localScale = Vector3.one * CozyUI.PX * Mathf.Lerp(0.92f, 1f, Mathf.SmoothStep(0f, 1f, cardAlpha));
+            PlaceCard(dt);
+            for (int i = 0; i < 3; i++)
+            {
+                if (choicePanels[i] == null) continue;
+                var c = ChoiceColors[i];
+                choicePanels[i].SetColors(Color.Lerp(c, Color.Lerp(c, Color.white, 0.45f), choiceHover[i]), Color.clear);
+                choiceBtns[i].localScale = Vector3.one * (1f + 0.05f * choiceHover[i]);
+            }
+        }
+
+        void DestroyCard()
+        {
+            if (card != null) Destroy(card.gameObject);
+            card = null;
+            for (int i = 0; i < 3; i++)
+            {
+                choiceBtns[i] = null;
+                choicePanels[i] = null;
+                choiceHit[i] = null;
+            }
         }
 
         public void Feed(Ray ray, bool click)
@@ -262,36 +375,28 @@ namespace MindThePaws
                 if (click) skip = true;
                 return;
             }
-            int best = -1;
-            float bestD = 0.1f;
-            for (int i = 0; i < buttons.Length; i++)
+            int hit = -1;
+            Vector3 p = default;
+            for (int i = 0; i < 3; i++)
             {
-                if (buttons[i] == null) continue;
-                var oc = buttons[i].transform.position - ray.origin;
-                float t = Vector3.Dot(oc, ray.direction);
-                if (t < 0.05f) continue;
-                float d = (oc - ray.direction * t).magnitude;
-                if (d < bestD)
-                {
-                    bestD = d;
-                    best = i;
-                }
+                if (choiceBtns[i] == null) continue;
+                if (CozyUI.RayHitsUI(choiceBtns[i], choiceHit[i], ray, out p, 12f)) { hit = i; break; }
             }
-            for (int i = 0; i < buttons.Length; i++)
-                if (buttons[i] != null) buttons[i].transform.localScale = Vector3.one * (i == best ? 0.14f : 0.12f);
-            if (best >= 0)
+            bool onCard = hit >= 0 || (cardRoot != null && CozyUI.RayHitsUI(cardRoot, cardHit, ray, out p));
+            if (onCard)
             {
                 Hovering = true;
-                HoverPoint = MemoryTaskUtil.Soft(ray, buttons[best].transform.position);   // fără „smuls” în centrul butonului
-                if (click && best < ChoiceOfButton.Length) choice = ChoiceOfButton[best];
+                HoverPoint = p;
             }
+            for (int i = 0; i < 3; i++)
+                choiceHover[i] = Mathf.MoveTowards(choiceHover[i], i == hit ? 1f : 0f, Time.unscaledDeltaTime * 8f);
+            // mică pauză, ca pinch-ul care a sărit peste respirație să nu aleagă din greșeală
+            if (click && hit >= 0 && Time.unscaledTime - choiceShownAt > 0.5f) choice = ChoiceOfButton[hit];
         }
 
         void OnDestroy()
         {
-            if (breath != null) Destroy(breath);
-            if (breathText != null) Destroy(breathText.gameObject);
-            DestroyChoice();
+            DestroyCard();
             if (wristOrb != null) Destroy(wristOrb);
             if (hudRoot != null) Destroy(hudRoot);
         }

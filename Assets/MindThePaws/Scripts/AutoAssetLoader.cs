@@ -72,6 +72,10 @@ namespace MindThePaws
             foreach (var l in inst.GetComponentsInChildren<Light>(true)) Object.Destroy(l.gameObject);
 
             ApplyBakedTextures(inst, key);
+            // piesele „*_swing” (ex. steaua din felinar) se leagănă ca un pendul
+            foreach (var t in inst.GetComponentsInChildren<Transform>(true))
+                if (t != inst.transform && t.name.ToLowerInvariant().Contains("_swing") && t.GetComponent<PendulumSwing>() == null)
+                    t.gameObject.AddComponent<PendulumSwing>();
             Normalize(root.transform, holder.transform, size > 0f ? size : SizeFor(key), byHeight);
 
             if (isDecoy)
@@ -82,7 +86,11 @@ namespace MindThePaws
             }
             else if (tint.HasValue) CozyFx.ApplyTint(root, tint.Value, tintAmount);
 
-            if (isGhost) CozyFx.ApplyGhost(root);
+            // previzualizarea din mână rămâne OPACĂ la modelele 3D: transparentă, se vedeau prin ea piesele din spate
+            // (bulinele de pe dos, interiorul manșetei) și arăta ciudat; pulsația (CozyMotion.Pulse) arată că nu e încă pusă jos
+            if (isGhost)
+                foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+                    r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             return root;
         }
 

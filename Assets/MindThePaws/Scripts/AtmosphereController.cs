@@ -20,8 +20,22 @@ namespace MindThePaws
 
         public CozyMood Mood { get; private set; } = CozyMood.Calm;
 
-        ParticleSystem stardust, confetti, bubbles, embers, petals;
+        ParticleSystem stardust, confetti, bubbles, embers, petals, sunMotes;
         GameObject fxRoot;
+
+        // „golden hour” în Grădina Amintirilor: lumina se încălzește treptat, ca un apus
+        [Tooltip("Secunde până când lumina caldă din Grădină ajunge la maxim.")]
+        public float goldenHourSeconds = 20f;
+        /// 0 = lumină normală, 1 = golden hour complet.
+        public float Golden { get; private set; }
+        float goldenTarget;
+        GameObject goldenDome;
+        Material goldenMat;
+        Light[] sunLights;
+        Color[] sunColors;
+        float[] sunIntensities;
+        Color ambientBase;
+        bool lightsCaptured;
 
         // ------------------------------------------------------------ API
 
@@ -31,9 +45,12 @@ namespace MindThePaws
             EnsureParticles();
             Toggle(stardust, mood == CozyMood.Calm);
             Toggle(confetti, mood == CozyMood.Chaos);
-            Toggle(bubbles, mood == CozyMood.Chaos);
+            // bulele-particule de decor erau confundate cu bulele de săpun care se sparg (alea apar la căutare): oprite
+            Toggle(bubbles, false);
             Toggle(embers, mood == CozyMood.Blanket);
             Toggle(petals, mood == CozyMood.Garden);
+            Toggle(sunMotes, mood == CozyMood.Garden);
+            goldenTarget = mood == CozyMood.Garden ? 1f : 0f;
         }
 
         /// Sclipici la plasarea unei comori (sau oriunde vrei un mic "ta-da").
@@ -50,6 +67,113 @@ namespace MindThePaws
         {
             if (head == null) return;
             if (fxRoot != null) fxRoot.transform.position = head.position;
+            UpdateGoldenHour(Time.unscaledDeltaTime);
+        }
+
+        // ------------------------------------------------------------ golden hour
+
+        void UpdateGoldenHour(float dt)
+        {
+            if (Golden <= 0f && goldenTarget <= 0f) return;
+            // intră încet (apus), dar iese repede când începe o sesiune nouă
+            float speed = goldenTarget > Golden ? 1f / Mathf.Max(1f, goldenHourSeconds) : 0.6f;
+            Golden = Mathf.MoveTowards(Golden, goldenTarget, dt * speed);
+            float k = Mathf.SmoothStep(0f, 1f, Golden);
+
+            EnsureGoldenDome();
+            goldenDome.transform.position = head.position;
+            goldenDome.SetActive(k > 0.001f);
+            CozyFx.SetColor(goldenMat, new Color(1f, 1f, 1f, k));
+
+            // luminile reale din scenă (doar la runtime, nu modificăm scena) + lumina ambientală: spre auriu-piersică
+            CaptureLights();
+            var warm = new Color(1f, 0.72f, 0.42f);
+            for (int i = 0; i < sunLights.Length; i++)
+            {
+                if (sunLights[i] == null) continue;
+                sunLights[i].color = Color.Lerp(sunColors[i], warm, 0.75f * k);
+                sunLights[i].intensity = sunIntensities[i] * Mathf.Lerp(1f, 1.15f, k);
+            }
+            RenderSettings.ambientLight = Color.Lerp(ambientBase, ambientBase * 0.6f + new Color(0.55f, 0.36f, 0.22f), k);
+            if (Golden <= 0f) RestoreLights();
+        }
+
+        void CaptureLights()
+        {
+            if (lightsCaptured) return;
+            lightsCaptured = true;
+            var all = FindObjectsByType<Light>(FindObjectsSortMode.None);
+            var list = new System.Collections.Generic.List<Light>();
+            foreach (var l in all) if (l.type == LightType.Directional) list.Add(l);
+            sunLights = list.ToArray();
+            sunColors = new Color[sunLights.Length];
+            sunIntensities = new float[sunLights.Length];
+            for (int i = 0; i < sunLights.Length; i++)
+            {
+                sunColors[i] = sunLights[i].color;
+                sunIntensities[i] = sunLights[i].intensity;
+            }
+            ambientBase = RenderSettings.ambientLight;
+        }
+
+        void RestoreLights()
+        {
+            if (!lightsCaptured) return;
+            for (int i = 0; i < sunLights.Length; i++)
+            {
+                if (sunLights[i] == null) continue;
+                sunLights[i].color = sunColors[i];
+                sunLights[i].intensity = sunIntensities[i];
+            }
+            RenderSettings.ambientLight = ambientBase;
+            lightsCaptured = false;
+        }
+
+        /// Cupolă mare, translucidă, în jurul jucătorului: un gradient cald (piersică la orizont, auriu sus).
+        /// Se desenează după obiectele opace și înaintea celor transparente: colorează camera reală (passthrough)
+        /// și fundalul, dar nu și cardurile, pe Lumi sau comorile din fața ei.
+        void EnsureGoldenDome()
+        {
+            if (goldenDome != null) return;
+            goldenDome = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            goldenDome.name = "GoldenHourDome";
+            var col = goldenDome.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+            goldenDome.layer = 2;
+            goldenDome.transform.localScale = Vector3.one * 16f;
+            goldenMat = CozyFx.TransparentMat(Color.white);
+            if (goldenMat.HasProperty("_Cull")) goldenMat.SetFloat("_Cull", 0f);
+            CozyFx.SetTexture(goldenMat, GoldenGradient());
+            goldenMat.renderQueue = 2999;
+            var mr = goldenDome.GetComponent<MeshRenderer>();
+            mr.sharedMaterial = goldenMat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+        }
+
+        static Texture2D GoldenGradient()
+        {
+            const int h = 64;
+            var t = new Texture2D(1, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            var g = new Gradient();
+            g.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(new Color(1f, 0.62f, 0.38f), 0f),     // jos: piersică
+                    new GradientColorKey(new Color(1f, 0.55f, 0.35f), 0.45f),  // orizont: portocaliu cald
+                    new GradientColorKey(new Color(1f, 0.78f, 0.45f), 0.62f),  // auriu
+                    new GradientColorKey(new Color(1f, 0.86f, 0.62f), 1f)      // sus: lumină caldă, palidă
+                },
+                new[]
+                {
+                    new GradientAlphaKey(0.07f, 0f),
+                    new GradientAlphaKey(0.22f, 0.47f),
+                    new GradientAlphaKey(0.15f, 0.62f),
+                    new GradientAlphaKey(0.04f, 1f)
+                });
+            for (int y = 0; y < h; y++) t.SetPixel(0, y, g.Evaluate(y / (h - 1f)));
+            t.Apply();
+            return t;
         }
 
         // ------------------------------------------------------------ particule
@@ -94,6 +218,10 @@ namespace MindThePaws
             rot.z = new ParticleSystem.MinMaxCurve(-1.2f, 1.2f);
             var psh = petals.shape;
             psh.position = new Vector3(0f, 0.6f, 0f);
+
+            // praf de soare la golden hour: puncte aurii mari și moi, care urcă încet prin lumina caldă
+            sunMotes = MakeSystem("SunMotes", CozyFx.SoftDot, 16f * d, 6f, 10f, 0.01f, 0.03f, 0.03f,
+                new Color(1f, 0.76f, 0.4f), new Color(1f, 0.9f, 0.68f), 2.4f, -0.006f, 0.06f);
         }
 
         ParticleSystem MakeSystem(string name, Texture tex, float rate, float lifeMin, float lifeMax,
@@ -187,6 +315,8 @@ namespace MindThePaws
         void OnDestroy()
         {
             if (fxRoot != null) Destroy(fxRoot);
+            if (goldenDome != null) Destroy(goldenDome);
+            RestoreLights();
         }
     }
 }

@@ -173,6 +173,12 @@ namespace MindThePaws
             if (t != null) t.localScale = Vector3.one * Mathf.Max(0.0001f, to);
         }
 
+        /// Doar pentru test (F10 în Editor): intră direct în brutărie, fără click pe portal.
+        public void DebugEnter()
+        {
+            if (phase == Phase.Portal) StartCoroutine(Enter());
+        }
+
         IEnumerator Enter()
         {
             phase = Phase.Entering;
@@ -227,6 +233,120 @@ namespace MindThePaws
             phase = Phase.Done;
             status = "Înapoi în camera ta! Ai servit " + CorrectSequences + (CorrectSequences == 1 ? " comandă." : " comenzi.");
             Finished = true;
+        }
+
+        // ------------------------------------------------------------ nori și ghirlande
+
+        static Texture2D cloudTex;
+
+        /// Gradient vertical pentru „bulgării” de nor (UV-ul sferei: jos → sus): roz-lila în umbră, roz pal, alb sus.
+        static Texture2D CloudGradient()
+        {
+            if (cloudTex != null) return cloudTex;
+            const int h = 64;
+            cloudTex = new Texture2D(1, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, name = "CloudGradient" };
+            var g = new Gradient();
+            g.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(new Color(0.86f, 0.74f, 0.86f), 0f),
+                    new GradientColorKey(new Color(0.98f, 0.84f, 0.9f), 0.38f),
+                    new GradientColorKey(new Color(1f, 0.94f, 0.96f), 0.62f),
+                    new GradientColorKey(Color.white, 1f)
+                },
+                new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 1f) });
+            for (int y = 0; y < h; y++) cloudTex.SetPixel(0, y, g.Evaluate(y / (h - 1f)));
+            cloudTex.Apply();
+            return cloudTex;
+        }
+
+        /// Un nor cumulus: bulgări mari în mijloc, mai mici spre margini, cu baza plată.
+        static Transform BuildCloud(Transform parent, Vector3 localPos, float size, Material mat)
+        {
+            var cl = new GameObject("Cloud").transform;
+            cl.SetParent(parent, false);
+            cl.localPosition = localPos;
+            int n = Random.Range(9, 13);
+            for (int i = 0; i < n; i++)
+            {
+                float u = (i / (n - 1f)) * 2f - 1f;                       // -1 .. 1 de-a lungul norului
+                float edge = Mathf.Abs(u);
+                float r = size * Random.Range(0.2f, 0.3f) * (1.15f - 0.55f * edge);
+                float x = u * size * 0.55f + Random.Range(-0.04f, 0.04f) * size;
+                float y = (1f - edge) * size * Random.Range(0.08f, 0.2f) + r * 0.35f;
+                float z = Random.Range(-0.12f, 0.12f) * size;
+                Graybox.Prim(PrimitiveType.Sphere, cl, new Vector3(x, y, z), new Vector3(r, r * 0.9f, r) * 2f, mat);
+            }
+            // doi bulgări mari, sus, în mijloc (vârful norului)
+            Graybox.Prim(PrimitiveType.Sphere, cl, new Vector3(-0.08f * size, 0.26f * size, 0f), Vector3.one * size * 0.62f, mat);
+            Graybox.Prim(PrimitiveType.Sphere, cl, new Vector3(0.12f * size, 0.22f * size, 0.04f * size), Vector3.one * size * 0.5f, mat);
+            // baza plată
+            Graybox.Prim(PrimitiveType.Sphere, cl, new Vector3(0f, 0.06f * size, 0f), new Vector3(size * 1.15f, size * 0.22f, size * 0.42f), mat);
+            foreach (var col in cl.GetComponentsInChildren<Collider>()) Object.Destroy(col);
+            foreach (var r in cl.GetComponentsInChildren<Renderer>())
+            {
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                r.receiveShadows = false;
+            }
+            return cl;
+        }
+
+        static readonly Color[][] GarlandColors =
+        {
+            new[] { new Color(1f, 0.86f, 0.48f), new Color(0.88f, 0.68f, 0.32f) },   // auriu
+            new[] { new Color(1f, 0.76f, 0.86f), new Color(0.9f, 0.58f, 0.72f) },    // roz
+            new[] { new Color(0.84f, 0.76f, 1f), new Color(0.68f, 0.58f, 0.9f) },    // lila
+        };
+
+        /// Șiraguri de stele care „curg” de sus: fiecare fir are 1, 2 sau 3 stele (pe rând), răspândite deasupra jucătorului
+        /// și a tejghelei, la înălțimi puțin diferite.
+        void StarStrands(Transform parent)
+        {
+            var g = new GameObject("StarStrands").transform;
+            g.SetParent(parent, false);
+            var mesh = CozyFx.StarMesh(0.03f, 0.013f, 0.009f);
+            var threadMat = Graybox.MakeMat(new Color(0.95f, 0.85f, 0.62f));
+            const float top = 1.35f;                       // de unde „cad” firele (deasupra capului)
+            int idx = 0;
+            for (int ringI = 0; ringI < 3; ringI++)
+            {
+                float radius = 0.75f + ringI * 0.45f;
+                int count = 9 + ringI * 4;
+                float offset = ringI * 13f;
+                for (int k = 0; k < count; k++)
+                {
+                    float ang = offset + k * 360f / count + Random.Range(-6f, 6f);
+                    var dir = Quaternion.Euler(0f, ang, 0f) * Vector3.forward;
+                    var anchor = dir * (radius + Random.Range(-0.08f, 0.08f)) + Vector3.up * top;
+                    int stars = 1 + idx % 3;                    // 1, 2, 3, 1, 2, 3 ...
+                    float startDrop = Random.Range(0.12f, 0.38f);
+                    float spacing = 0.085f;
+                    float end = startDrop + spacing * (stars - 1);
+                    var thread = new GameObject("Thread").AddComponent<LineRenderer>();
+                    thread.transform.SetParent(g, false);
+                    thread.useWorldSpace = false;
+                    thread.positionCount = 2;
+                    thread.SetPosition(0, anchor + Vector3.up * 0.4f);   // firul pornește de mai sus (pare să vină din „cer”)
+                    thread.SetPosition(1, anchor - Vector3.up * end);
+                    thread.widthMultiplier = 0.0014f;
+                    thread.sharedMaterial = threadMat;
+                    thread.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    for (int s2 = 0; s2 < stars; s2++)
+                    {
+                        var star = new GameObject("HangingStar");
+                        star.transform.SetParent(g, false);
+                        star.transform.localPosition = anchor - Vector3.up * (startDrop + spacing * s2 + 0.026f);
+                        star.transform.localRotation = Quaternion.LookRotation(dir, Vector3.up) * Quaternion.Euler(0f, Random.Range(-25f, 25f), 0f);
+                        star.transform.localScale = Vector3.one * (s2 == stars - 1 ? 1f : 0.78f);
+                        star.AddComponent<MeshFilter>().sharedMesh = mesh;
+                        var cols = GarlandColors[(idx + s2) % GarlandColors.Length];
+                        var mr = star.AddComponent<MeshRenderer>();
+                        mr.sharedMaterials = new[] { Graybox.MakeMat(cols[0]), Graybox.MakeMat(cols[1]) };
+                        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    }
+                    idx++;
+                }
+            }
         }
 
         void SetDome(float a)
@@ -338,38 +458,52 @@ namespace MindThePaws
             moon.transform.SetParent(counter, false);
             moon.transform.localPosition = new Vector3(0.48f, 0f, 0.12f);
 
-            // felinare plutitoare în jur
-            float[] angs = { -120f, -75f, -40f, 40f, 75f, 120f, 165f, -165f };
-            for (int i = 0; i < angs.Length; i++)
+            // felinare-lună așezate pe podea, în grupuri de mărimi diferite (mari și mici, unele lângă altele)
+            float floorY = -(counterBelowHead + 0.61f);
+            var spots = new[]
+            {
+                // toate în față și pe lateral (în spate nu le vedeai): grupuri mari + mici de o parte și de alta a tejghelei
+                new Vector3(-50f, 1.0f, 2.7f), new Vector3(-40f, 1.22f, 1.5f), new Vector3(-60f, 1.25f, 1.1f),
+                new Vector3(-80f, 1.1f, 3.2f), new Vector3(-95f, 0.95f, 1.6f), new Vector3(-72f, 1.45f, 1.3f),
+                new Vector3(50f, 1.02f, 2.6f), new Vector3(40f, 1.25f, 1.4f), new Vector3(62f, 1.3f, 1.2f),
+                new Vector3(82f, 1.1f, 3.1f), new Vector3(96f, 0.95f, 1.5f), new Vector3(74f, 1.45f, 1.9f),
+            };
+            for (int i = 0; i < spots.Length; i++)
             {
                 var l = Graybox.TreasureByType("lantern", false, false);
-                l.name = "FloatingLantern";
+                l.name = "FloorLantern";
                 l.transform.SetParent(bt, false);
-                var dir = Quaternion.Euler(0f, angs[i], 0f) * Vector3.forward;
-                l.transform.localPosition = dir * Random.Range(1.4f, 1.9f) + Vector3.up * Random.Range(0.05f, 0.45f);
-                l.transform.localScale = Vector3.one * 1.4f;
-                var a = CozyAnimator.Attach(l, CozyMotion.Hover, 2f);
-                CozyFx.Halo(l.transform, l.transform.position + Vector3.up * 0.1f, 0.35f, new Color(1f, 0.85f, 0.5f, 0.3f), out _);
-                var sp = CozyFx.Sparkler(l.transform, new Color(1f, 0.88f, 0.55f), 3f, 0.04f);
-                sp.transform.localPosition = Vector3.up * 0.08f;
+                var dir = Quaternion.Euler(0f, spots[i].x, 0f) * Vector3.forward;
+                float sc = spots[i].z;
+                l.transform.localPosition = dir * spots[i].y + Vector3.up * floorY;
+                l.transform.localRotation = Quaternion.LookRotation(-dir, Vector3.up) * Quaternion.Euler(0f, Random.Range(-20f, 20f), 0f);
+                l.transform.localScale = Vector3.one * sc;
+                var glowAt = l.transform.position + Vector3.up * (0.07f * sc);
+                CozyFx.Halo(l.transform, glowAt, 0.12f, new Color(1f, 0.85f, 0.5f, 0.32f), out _);
+                if (sc > 2f)
+                {
+                    var sp = CozyFx.Sparkler(l.transform, new Color(1f, 0.88f, 0.55f), 2f, 0.03f);
+                    sp.transform.position = glowAt;
+                }
                 lanterns.Add(l.transform);
             }
 
-            // norișori roz
+            // nori 3D pufoși, alb-roz (umbriți: albi sus, roz-lila dedesubt)
             clouds = new GameObject("PinkClouds").transform;
             clouds.SetParent(bt, false);
-            var cloudMat = CozyFx.TransparentMat(new Color(1f, 0.8f, 0.88f, 0.6f));
-            for (int c = 0; c < 6; c++)
+            var cloudMat = Graybox.MakeMat(Color.white);
+            CozyFx.SetTexture(cloudMat, CloudGradient());
+            for (int c = 0; c < 7; c++)
             {
-                var cl = new GameObject("Cloud").transform;
-                cl.SetParent(clouds, false);
-                var dir = Quaternion.Euler(0f, c * 60f + 20f, 0f) * Vector3.forward;
-                cl.localPosition = dir * 2.0f + Vector3.up * Random.Range(0.55f, 0.9f);
-                for (int p = 0; p < 5; p++)
-                    Graybox.Prim(PrimitiveType.Sphere, cl, new Vector3((p - 2) * 0.09f, Mathf.Sin(p * 1.3f) * 0.03f, Random.Range(-0.03f, 0.03f)),
-                        Vector3.one * (p == 2 ? 0.22f : Random.Range(0.12f, 0.17f)), cloudMat);
-                CozyAnimator.Attach(cl.gameObject, CozyMotion.Hover, 1.5f);
+                var dir = Quaternion.Euler(0f, c * 51f + Random.Range(-12f, 12f), 0f) * Vector3.forward;
+                var pos = dir * Random.Range(2.0f, 2.45f) + Vector3.up * Random.Range(0.65f, 1.15f);
+                var cl = BuildCloud(clouds, pos, Random.Range(0.55f, 0.95f), cloudMat);
+                cl.localRotation = Quaternion.LookRotation(-dir, Vector3.up);
+                CozyAnimator.Attach(cl.gameObject, CozyMotion.Hover, 1.2f);
             }
+
+            // stele care atârnă de sus, pe fire subțiri, în șiraguri de 1, 2, 3 stele (alternând), peste tot deasupra
+            StarStrands(bt);
 
             // zahăr pudră care ninge ușor
             var sgo = new GameObject("SugarSnow");
