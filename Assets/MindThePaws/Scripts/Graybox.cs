@@ -284,6 +284,47 @@ namespace MindThePaws
             return go;
         }
 
+        /// Obiectele plate (cheile, jurnalul) se culcă pe suprafață când sunt lăsate jos; în mână / ca previzualizare stau în picioare.
+        public static bool LiesFlat(string typeId) => typeId == "keys" || typeId == "diary";
+
+        /// Culcă (sau ridică la loc) un obiect-model creat de AutoAssetLoader: fața din față (+Z) în sus, partea de sus
+        /// spre spate (departe de jucător, care îl vede „drept”), cu cel mai de jos punct pe suprafață și centrat pe pivot.
+        /// Nu face nimic pentru obiectele procedurale (fără „Model_*”).
+        public static void SetLying(GameObject go, bool lying)
+        {
+            if (go == null) return;
+            var root = go.transform;
+            Transform pose = root.Find("Pose");
+            if (pose == null)
+            {
+                Transform holder = null;
+                foreach (Transform c in root)
+                    if (c.name.StartsWith("Model_")) { holder = c; break; }
+                if (holder == null) return;
+                pose = new GameObject("Pose").transform;
+                pose.SetParent(root, false);
+                holder.SetParent(pose, false);
+            }
+            // calculăm totul în spațiul local al rădăcinii (o aducem temporar în origine)
+            var p0 = root.position; var r0 = root.rotation; var s0 = root.localScale; var parent = root.parent;
+            root.SetParent(null, false);
+            root.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            root.localScale = Vector3.one;
+            pose.localPosition = Vector3.zero;
+            pose.localRotation = lying ? Quaternion.FromToRotation(Vector3.forward, Vector3.up) : Quaternion.identity;
+            bool has = false;
+            var b = new Bounds();
+            foreach (var r in pose.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r is ParticleSystemRenderer || r is LineRenderer) continue;
+                if (!has) { b = r.bounds; has = true; } else b.Encapsulate(r.bounds);
+            }
+            if (has) pose.localPosition = -new Vector3(b.center.x, b.min.y, b.center.z);
+            root.SetParent(parent, false);
+            root.localScale = s0;
+            root.SetPositionAndRotation(p0, r0);
+        }
+
         public static GameObject Keys(string name, Color color)
         {
             var root = new GameObject(name);
@@ -435,6 +476,12 @@ namespace MindThePaws
         public static GameObject FairyLumi(string name)
         {
             var model = AutoAssetLoader.TryModel("fairy_lumi", name);
+            if (model != null)
+            {
+                LumiRig.StyleMaterials(model);      // aripi / inel translucide, stele care strălucesc
+                var rig = LumiRig.Attach(model);    // aripile bat, stelele se rotesc pe inel și sclipesc
+                rig.ApplySprite();                  // Lumi din desenul de referință (2D) pe norul 3D, dacă există imaginea
+            }
             var go = model != null ? model : FairyLumiGraybox(name);
             CozyAnimator.Attach(go, CozyMotion.Hover);
             return go;
@@ -712,6 +759,31 @@ namespace MindThePaws
             var model = AutoAssetLoader.TryModel("kettle", name);
             if (model != null)
             {
+                // texturile „coapte” din Blender (stau lângă model în Resources) — le punem din cod, ca să nu depindem
+                // de setările de import ale FBX-ului; plus glazură de porțelan (suprafață netedă, lucioasă)
+                var bodyTex = Resources.Load<Texture2D>(AutoAssetLoader.ModelsPath + "kettle_body_basecolor");
+                var lidTex = Resources.Load<Texture2D>(AutoAssetLoader.ModelsPath + "kettle_lid_basecolor");
+                foreach (var r in model.GetComponentsInChildren<Renderer>())
+                    foreach (var m in r.materials)
+                    {
+                        if (m == null) continue;
+                        bool isLid = false;
+                        for (var tr = r.transform; tr != null && tr != model.transform; tr = tr.parent)
+                            if (tr.name.StartsWith("Lid", System.StringComparison.OrdinalIgnoreCase)) { isLid = true; break; }
+                        var tex = isLid ? lidTex : bodyTex;
+                        if (tex != null)
+                        {
+                            if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
+                            if (m.HasProperty("_MainTex")) m.SetTexture("_MainTex", tex);
+                            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Color.white);
+                            if (m.HasProperty("_Color")) m.SetColor("_Color", Color.white);
+                        }
+                        if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.82f);
+                        if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", 0.82f);
+                        if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0f);
+                        if (m.HasProperty("_SpecularHighlights")) m.SetFloat("_SpecularHighlights", 1f);
+                        if (m.HasProperty("_EnvironmentReflections")) m.SetFloat("_EnvironmentReflections", 1f);
+                    }
                 float top = 0.24f;
                 foreach (var r in model.GetComponentsInChildren<Renderer>()) top = Mathf.Max(top, r.bounds.max.y - model.transform.position.y);
                 CozyFx.Steam(model.transform, new Vector3(0f, top, 0f));

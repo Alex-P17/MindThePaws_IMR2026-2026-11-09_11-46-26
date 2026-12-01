@@ -55,6 +55,9 @@ namespace MindThePaws.EditorTools
                 changed |= EnsureMaterial(Generated + "/GhostUnlit.mat", "Universal Render Pipeline/Unlit", false);
                 changed |= EnsureMaterial(Generated + "/GhostLit.mat", "Universal Render Pipeline/Lit", false);
                 changed |= EnsureMaterial(Generated + "/ParticleUnlit.mat", "Universal Render Pipeline/Particles/Unlit", true);
+                changed |= EnsureMappedLit(Generated + "/PropLitMapped.mat");
+                changed |= EnsureKeywordLit(Generated + "/PropLitEmissive.mat", false, "_EMISSION");
+                changed |= EnsureKeywordLit(Generated + "/PropLitGlowTransparent.mat", true, "_EMISSION");
 
                 if (changed)
                 {
@@ -93,6 +96,38 @@ namespace MindThePaws.EditorTools
             var m = new Material(shader);
             MakeTransparent(m);
             if (particles && m.HasProperty("_ColorMode")) m.SetFloat("_ColorMode", 0f); // multiply cu vertex color
+            AssetDatabase.CreateAsset(m, path);
+            return true;
+        }
+
+        /// Material-șablon opac (Lit) cu normal map + hartă metalic/netezime activate: fiind în Resources, intră în build
+        /// și păstrează variantele de shader de care au nevoie obiectele cu texturi PBR „coapte” (cheile, jurnalul).
+        static bool EnsureMappedLit(string path)
+        {
+            if (AssetDatabase.LoadAssetAtPath<Material>(path) != null) return false;
+            var shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null) return false;
+            var m = new Material(shader);
+            m.EnableKeyword("_NORMALMAP");
+            m.EnableKeyword("_METALLICSPECGLOSSMAP");
+            if (m.HasProperty("_BumpMap")) m.SetTexture("_BumpMap", Texture2D.normalTexture);
+            if (m.HasProperty("_MetallicGlossMap")) m.SetTexture("_MetallicGlossMap", Texture2D.blackTexture);
+            AssetDatabase.CreateAsset(m, path);
+            return true;
+        }
+
+        /// Material-șablon Lit cu cuvinte-cheie activate (ex. _EMISSION), opac sau transparent: păstrează în build-ul
+        /// de Quest variantele de shader folosite la runtime (stelele și inelul lui Lumi care strălucesc).
+        static bool EnsureKeywordLit(string path, bool transparent, params string[] keywords)
+        {
+            if (AssetDatabase.LoadAssetAtPath<Material>(path) != null) return false;
+            var shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null) return false;
+            var m = new Material(shader);
+            if (transparent) MakeTransparent(m);
+            foreach (var k in keywords) m.EnableKeyword(k);
+            if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", new Color(0.5f, 0.45f, 0.3f));
+            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
             AssetDatabase.CreateAsset(m, path);
             return true;
         }

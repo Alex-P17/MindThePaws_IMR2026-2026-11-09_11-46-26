@@ -537,6 +537,10 @@ namespace MindThePaws
 
         string ProgressBoard(int served) => $"<size=40>Comanda · Nivel {level}</size>\n" + Dots(order.Count, served);
 
+        /// Cât stă comanda pe tablă: 2 biscuiți ≈ 2 s, 3 ≈ 2.5 s, 4 ≈ 3 s, 5 ≈ 3.5 s, 6+ ≈ 4–4.2 s
+        /// (plafonul = showSeconds + 0.45 s, deci reglabil din câmpul existent).
+        float PreviewSeconds(int count) => Mathf.Clamp(1.0f + 0.5f * count, 1.8f, Mathf.Max(1.8f, showSeconds + 0.45f));
+
         IEnumerator Run()
         {
             bool fresh = true;
@@ -563,25 +567,30 @@ namespace MindThePaws
                     yield return ShufflePlates();
                 }
                 AudioDirector.Sfx("chime", counterTop.position, 0.5f, 0.8f);
-                // comanda stă clar ~3.5–4 s (puțin mai mult pentru comenzile lungi), apoi se estompează
-                float show = Mathf.Clamp(showSeconds + Mathf.Max(0, order.Count - 3) * 0.12f, 3.5f, 4f);
-                for (float t = show; t > 0f && elapsed < totalSeconds; t -= Time.deltaTime)
+                // timpul de afișare depinde de lungimea comenzii: ~2 s pentru 2 biscuiți, ~0.5 s în plus pentru fiecare
+                // biscuit în plus, cel mult ~4.2 s pentru comenzile lungi (nu mai e fix 3–4 s)
+                float show = PreviewSeconds(order.Count);
+                string full = $"<size=44>Comanda nouă · Nivel {level} ({order.Count} biscuiți)</size>\n" + OrderText(order, order.Count);
+                // jucătorul poate servi încă din timpul afișării: primul biscuit ales ascunde comanda (provocarea de memorie rămâne)
+                phase = Phase.Input;
+                for (float t = show; t > 0f && elapsed < totalSeconds && phase == Phase.Input && progress == 0; t -= Time.deltaTime)
                 {
-                    Board($"<size=44>Comanda nouă · Nivel {level} ({order.Count} biscuiți)</size>\n" + OrderText(order, order.Count));
-                    status = $"Nivel {level} · comandă de {order.Count} biscuiți! Ține minte ordinea.";
+                    Board(full);
+                    status = $"Nivel {level} · comandă de {order.Count} biscuiți! Ține minte ordinea — poți începe oricând.";
                     yield return null;
                 }
-                // estompare lină a textului comenzii → rămâne doar indicatorul de progres
-                string full = $"<size=44>Comanda nouă · Nivel {level} ({order.Count} biscuiți)</size>\n" + OrderText(order, order.Count);
-                for (float t = 0f; t < 0.6f && elapsed < totalSeconds; t += Time.deltaTime)
+                // estompare scurtă a comenzii (doar dacă jucătorul n-a început deja) → rămâne indicatorul de progres
+                for (float t = 0f; t < 0.45f && elapsed < totalSeconds && phase == Phase.Input && progress == 0; t += Time.deltaTime)
                 {
-                    Board(full, 1f - t / 0.6f);
+                    Board(full, 1f - t / 0.45f);
                     status = "Comanda dispare... acum ține-o minte!";
                     yield return null;
                 }
-                phase = Phase.Input;
-                Board(ProgressBoard(0), 0.75f);
-                status = $"Nivel {level} · servește comanda din memorie (0/{order.Count})";
+                if (phase == Phase.Input && progress == 0)
+                {
+                    Board(ProgressBoard(0), 0.75f);
+                    status = $"Nivel {level} · servește comanda din memorie (0/{order.Count})";
+                }
                 while (phase == Phase.Input && elapsed < totalSeconds) yield return null;
                 while (phase == Phase.Wait) yield return null;
                 fresh = lastOk;
@@ -649,6 +658,7 @@ namespace MindThePaws
             if (kind == order[progress])
             {
                 StartCoroutine(FlyToDelivery(best, served.Count, progress + 1));
+                AudioDirector.Sfx("ding", cookiePos[best], 0.7f, 1f + 0.06f * progress);
                 progress++;
                 Board(ProgressBoard(progress), 0.75f);
                 status = $"Nivel {level} · Mmm! ({progress}/{order.Count})";

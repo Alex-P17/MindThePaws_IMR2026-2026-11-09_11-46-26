@@ -125,7 +125,12 @@ namespace MindThePaws
 
         int round;
         int placedCount;
-        int itemIndex;
+        int itemIndex;                                        // câte comori au fost deja marcate în faza Caută
+        readonly int[] guessOrder = new int[Items];           // ordinea (amestecată) în care sunt cerute comorile
+        int CurrentGuess => itemIndex >= 0 && itemIndex < Items ? guessOrder[itemIndex] : -1;
+        Coroutine revealCo;                                   // urma de lăbuțe de la dezvăluire
+        bool guessNudged;                                     // Lumi a întrebat deja (după 90 s) pentru comoara curentă
+        bool revealing;
         bool gapWarn;
         float hideTime, lastGuessMark;
         float? fallbackY;
@@ -573,9 +578,16 @@ namespace MindThePaws
             }
             else if (state == State.Guess)
             {
+                // ordinea e amestecată: slotul activ e comoara cerută acum, cele marcate sunt „Marcat”
                 var st = new SlotState[Items];
-                for (int i = 0; i < Items; i++) st[i] = i < itemIndex ? SlotState.Done : (i == itemIndex ? SlotState.Active : SlotState.Next);
-                ui.Inventory.Show($"Unde le-ai ascuns? · {itemIndex}/{Items}", set, st, "Caută", "Urmează", "Marcat");
+                for (int i = 0; i < Items; i++)
+                {
+                    int rank = System.Array.IndexOf(guessOrder, i);
+                    st[i] = rank < itemIndex ? SlotState.Done : (rank == itemIndex ? SlotState.Active : SlotState.Next);
+                }
+                int cur = CurrentGuess;
+                string ask = cur >= 0 ? $"Caută: {Graybox.TreasureLabel(set[cur])}" : "Unde le-ai ascuns?";
+                ui.Inventory.Show($"{ask} · {itemIndex}/{Items}", set, st, "Caută acum", "Urmează", "Marcat");
             }
             else ui.Inventory.Hide();
 
@@ -592,10 +604,16 @@ namespace MindThePaws
                     if (Room == null && round == 1 && placedCount == 0) line += "\n<size=44>(fără Space Setup folosesc un plan virtual)</size>";
                 }
             }
-            else if (state == State.Guess && itemIndex >= 0 && itemIndex < Items)
+            else if (state == State.Guess && CurrentGuess >= 0)
             {
-                string itemName = Graybox.TreasureLabel(set[itemIndex]);
+                string itemName = Graybox.TreasureLabel(set[CurrentGuess]);
                 line = $"Unde ai ascuns {itemName}? Țintește locul și fă pinch.";
+                // fără cronometru vizibil: doar după 90 s fără marcaj, Lumi întreabă blând dacă vrea să încerce o ghicire
+                if (Time.time - lastGuessMark > 90f)
+                {
+                    line = $"Nicio grabă... Vrei să încerci o ghicire pentru {itemName}?\n<size=44>Arată-mi locul care ți se pare cel mai probabil — e în regulă să nu fii sigur.</size>";
+                    if (!guessNudged) { guessNudged = true; AudioDirector.Sfx2D("chime", 0.35f, 1.25f); logger.LogEvent("guess_nudge", "item=" + set[CurrentGuess]); }
+                }
                 if (ChaosThisRound) line += "\n<size=44>Cățeii încearcă să te încurce: concentrează-te!</size>";
             }
             else if (state == State.Memorize && memTask != null)
@@ -770,12 +788,14 @@ namespace MindThePaws
             lumiLine = "";
             state = State.Guess;
             phaseName = "Caută comorile";
+            ShuffleGuessOrder();
             itemIndex = 0;
             lastGuessMark = Time.time;
             while (itemIndex < Items) yield return null;
 
-            // ---- rezultat
+            // ---- rezultat: urma de lăbuțe duce, pas cu pas, de la fiecare marcaj la locul real al comorii
             ShowResult();
+            while (revealing) yield return null;
             yield return new WaitForSeconds(1.6f);
         }
 
@@ -930,6 +950,9 @@ namespace MindThePaws
 
         void ClearResultLabels()
         {
+            if (revealCo != null) StopCoroutine(revealCo);     // ieșire din dezvăluire: oprim urma și curățăm tot
+            revealCo = null;
+            revealing = false;
             for (int i = 0; i < resultLabels.Count; i++) if (resultLabels[i] != null) Destroy(resultLabels[i]);
             resultLabels.Clear();
         }
@@ -986,7 +1009,8 @@ namespace MindThePaws
             hiddenSurface[i] = lastSurface;
             treasures[i].transform.SetPositionAndRotation(point, facing);
             treasures[i].transform.localScale = Vector3.one;
-            treasures[i].SetActive(true);
+            treasures[i].SetActive(true);                     // (activ înainte de culcare: bounds-urile renderelor inactive sunt goale)
+            if (Graybox.LiesFlat(CurrentSet[i])) Graybox.SetLying(treasures[i], true);   // cheile / jurnalul: culcate pe birou
             StartCoroutine(ScaleBounce(treasures[i].transform, 0.4f, 1f, 0.3f));
             atmosphere.Sparkle(point, Graybox.TreasureColor(CurrentSet[i]));
             AudioDirector.Sfx("place", point, 0.9f, 0.95f + 0.08f * i);
@@ -1114,9 +1138,27 @@ namespace MindThePaws
             return m / Items;
         }
 
+        /// Ordinea în care sunt cerute comorile în faza Caută: amestecată (diferită de ordinea în care au fost ascunse).
+        void ShuffleGuessOrder()
+        {
+            for (int i = 0; i < Items; i++) guessOrder[i] = i;
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                for (int i = Items - 1; i > 0; i--)
+                {
+                    int j = Random.Range(0, i + 1);
+                    (guessOrder[i], guessOrder[j]) = (guessOrder[j], guessOrder[i]);
+                }
+                bool same = true;
+                for (int i = 0; i < Items; i++) same &= guessOrder[i] == i;
+                if (!same || Items < 2) break;
+            }
+            logger.LogEvent("guess_order", "round=" + round + " order=" + string.Join(",", System.Array.ConvertAll(guessOrder, k => CurrentSet[k])));
+        }
+
         void GuessItem(Vector3 guess)
         {
-            int i = itemIndex;
+            int i = CurrentGuess;                     // comoara cerută acum (indexul ei în set → scorul rămâne pe obiect)
             if (i < 0 || i >= Items || paws[i] == null) return;
             guessPos[i] = guess;
             paws[i].transform.SetPositionAndRotation(guess, YawTowardsHead(guess));
@@ -1136,6 +1178,7 @@ namespace MindThePaws
                 Time.time - hideTime, Time.time - lastGuessMark,
                 dc, ds, safetyTriggered);
             lastGuessMark = Time.time;
+            guessNudged = false;
             int ei = ErrIndex(round, i);
             if (ValidErr(ei)) errorsAll[ei] = err;
             itemIndex++;
@@ -1179,23 +1222,71 @@ namespace MindThePaws
             chaos.Clear();
             SetMood(CozyMood.Calm);
             AudioDirector.Sfx2D("chime", 0.6f);
-            for (int i = 0; i < Items; i++)
+            lumiLine = "Uite unde erau comorile!\n<size=48>Lăbuțele duc de la locul ales de tine la comoară (1 lăbuță = 10 cm).</size>";
+            if (revealCo != null) StopCoroutine(revealCo);
+            revealCo = StartCoroutine(RevealTrails());
+        }
+
+        /// Dezvăluirea: pentru fiecare comoară (în ordinea în care au fost cerute), o urmă de lăbuțe de cățel apare
+        /// pas cu pas de la marcajul jucătorului până la locul real; la capăt comoara „răsare”, cu linia și eticheta de eroare.
+        IEnumerator RevealTrails()
+        {
+            revealing = true;
+            for (int k = 0; k < Items; k++)
             {
-                treasures[i].transform.SetPositionAndRotation(hiddenPos[i], YawTowardsHead(hiddenPos[i]));
-                treasures[i].SetActive(true);
-                StartCoroutine(ScaleBounce(treasures[i].transform, 0f, 1f, 0.35f));
-                atmosphere.Sparkle(hiddenPos[i], Graybox.TreasureColor(CurrentSet[i]));
+                int i = guessOrder[k];
+                if (treasures[i] == null) continue;
+                Vector3 from = guessPos[i], to = hiddenPos[i];
+                Vector3 dir = to - from;
+                Vector3 flat = new Vector3(dir.x, 0f, dir.z);
+                float dist = dir.magnitude;
+                int steps = Mathf.Clamp(Mathf.RoundToInt(dist / 0.075f), dist > 0.04f ? 1 : 0, 40);
+                float interval = steps > 0 ? Mathf.Min(0.09f, 1.3f / steps) : 0f;
+                Quaternion yaw = flat.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(flat.normalized, Vector3.up) : YawTowardsHead(to);
+                Vector3 side = yaw * Vector3.right;
+                var col = Color.Lerp(Graybox.TreasureColor(CurrentSet[i]), new Color(0.5f, 0.36f, 0.28f), 0.55f);
+                for (int s = 1; s <= steps; s++)
+                {
+                    float u = s / (steps + 1f);
+                    Vector3 p = Vector3.Lerp(from, to, u) + side * (s % 2 == 0 ? 0.017f : -0.017f) + Vector3.up * 0.003f;
+                    var step = new GameObject("PawTrail_" + i + "_" + s);
+                    step.transform.SetPositionAndRotation(p, yaw);
+                    step.transform.localScale = Vector3.zero;
+                    var print = Graybox.Paw("PawPrint", col);
+                    print.transform.SetParent(step.transform, false);
+                    print.transform.localScale = Vector3.one * 0.5f;
+                    resultLabels.Add(step);                         // se curăță împreună cu etichetele rezultatului
+                    StartCoroutine(ScaleBounce(step.transform, 0f, 1f, 0.22f));
+                    if (s % 3 == 1) AudioDirector.Sfx("place", p, 0.18f, 1.6f + 0.02f * s);
+                    yield return new WaitForSeconds(interval);
+                }
+                RevealOne(i);
+                yield return new WaitForSeconds(0.25f);
+            }
+            revealing = false;
+            revealCo = null;
+        }
+
+        void RevealOne(int i)
+        {
+            if (treasures[i] == null) return;
+            treasures[i].transform.SetPositionAndRotation(hiddenPos[i], YawTowardsHead(hiddenPos[i]));
+            treasures[i].SetActive(true);
+            StartCoroutine(ScaleBounce(treasures[i].transform, 0f, 1f, 0.35f));
+            atmosphere.Sparkle(hiddenPos[i], Graybox.TreasureColor(CurrentSet[i]));
+            AudioDirector.Sfx("chime", hiddenPos[i], 0.35f, 1.1f + 0.1f * i);
+            if (errorLines[i] != null)
+            {
                 errorLines[i].enabled = true;
                 errorLines[i].SetPosition(0, guessPos[i] + Vector3.up * 0.01f);
                 errorLines[i].SetPosition(1, hiddenPos[i] + Vector3.up * 0.01f);
-                int ei = ErrIndex(round, i);
-                float cm = (ValidErr(ei) ? errorsAll[ei] : 0f) * 100f;
-                var lbl = CozyUI.Label("ErrorLabel_" + i, $"{Graybox.TreasureLabel(CurrentSet[i])}\n{cm:0} cm · {PawText(cm)}", 24, CozyUI.Ink, Color.white, Graybox.TreasureColor(CurrentSet[i]));
-                lbl.transform.position = (guessPos[i] + hiddenPos[i]) * 0.5f + Vector3.up * 0.14f;
-                lbl.faceTarget = head;
-                resultLabels.Add(lbl.gameObject);
             }
-            lumiLine = "Uite unde erau comorile!\n<size=48>Liniile arată cât de aproape ai fost (1 lăbuță = 10 cm).</size>";
+            int ei = ErrIndex(round, i);
+            float cm = (ValidErr(ei) ? errorsAll[ei] : 0f) * 100f;
+            var lbl = CozyUI.Label("ErrorLabel_" + i, $"{Graybox.TreasureLabel(CurrentSet[i])}\n{cm:0} cm · {PawText(cm)}", 24, CozyUI.Ink, Color.white, Graybox.TreasureColor(CurrentSet[i]));
+            lbl.transform.position = (guessPos[i] + hiddenPos[i]) * 0.5f + Vector3.up * 0.14f;
+            lbl.faceTarget = head;
+            resultLabels.Add(lbl.gameObject);
         }
 
         // ---------------------------------------------------------------- siguranță
@@ -1208,7 +1299,8 @@ namespace MindThePaws
             if (memTask != null) memTask.SetVisible(false);
             moodBeforeSafety = mood;
             SetMood(CozyMood.Blanket);
-            AudioDirector.Sfx2D("purr", 0.5f);
+            AudioDirector.Sfx2D("windchime", 0.6f);                 // clopoței calmanți la Pătura Moale
+            AudioDirector.Sfx2D("purr", 0.35f);
             ui.HideForSafety(true);
             if (lumi != null) lumi.SetActive(false);
             aimLine.enabled = false;
@@ -1277,7 +1369,7 @@ namespace MindThePaws
             {
                 tutorialStep = "Ceai cu Lumi";
                 var right = Vector3.Cross(Vector3.up, (table - head.position).normalized);
-                var cupPos = table + right.normalized * 0.24f;
+                var cupPos = table + right.normalized * 0.34f;   // ceainicul e mare acum: ceașca stă alături, nu lipită de cioc
                 teaCup = Graybox.TeaCup("TeaCup");
                 teaCup.transform.SetPositionAndRotation(cupPos, YawTowardsHead(cupPos));
                 StartCoroutine(ScaleBounce(teaCup.transform, 0f, 1f, 0.4f));
@@ -1305,7 +1397,8 @@ namespace MindThePaws
                         CozyFx.Hearts(at + Vector3.up * 0.05f, 12, 0.04f);
                         CozyFx.Burst(at, new Color(1f, 0.85f, 0.45f), 12, 0.3f, 0.016f);
                         ChaosBehaviours.Celebrate(tutorialPup.transform, 1.35f + 0.1f * bops);
-                        AudioDirector.Sfx("chime", at, 0.6f, 1f + 0.15f * bops);
+                        AudioDirector.Sfx("boop", at, 1f, 1.3f + 0.1f * bops);          // „Boop!” pe nas
+                        AudioDirector.Sfx("chime", at, 0.45f, 1f + 0.15f * bops);
                         ui.Dialog.SetText("Tutorial · Bop the Snoot", SnootText(bops));
                         if (bops < snootBops) yield return HopTutorialPup();
                     }
@@ -1362,7 +1455,7 @@ namespace MindThePaws
         IEnumerator LumiFromKettle()
         {
             var lid = kettle != null ? FindChild(kettle.transform, "Lid") : null;
-            var top = kettle != null ? kettle.transform.position + Vector3.up * 0.2f : head.position + head.forward;
+            var top = kettle != null ? kettle.transform.position + Vector3.up * KettleTopHeight() : head.position + head.forward;
             AudioDirector.Sfx("chime", top, 0.8f, 0.9f);
             AudioDirector.Sfx("grow", top, 0.5f, 1.1f);
             CozyFx.Burst(top, new Color(1f, 0.85f, 0.4f), 26, 0.4f, 0.02f);
@@ -1416,6 +1509,23 @@ namespace MindThePaws
             if (lid != null) AudioDirector.Sfx("place", lid.position, 0.4f, 1.3f);
         }
 
+        /// Înălțimea buzei ceainicului (de unde iese Lumi): partea de sus a corpului, fără capac; merge cu orice model.
+        float KettleTopHeight()
+        {
+            if (kettle == null) return 0.2f;
+            var lid = FindChild(kettle.transform, "Lid");
+            float top = 0f;
+            bool any = false;
+            foreach (var r in kettle.GetComponentsInChildren<Renderer>())
+            {
+                if (r is ParticleSystemRenderer) continue;
+                if (lid != null && r.transform.IsChildOf(lid)) continue;
+                top = Mathf.Max(top, r.bounds.max.y - kettle.transform.position.y);
+                any = true;
+            }
+            return any ? Mathf.Clamp(top, 0.1f, 0.6f) : 0.2f;
+        }
+
         static Transform FindChild(Transform root, string name)
         {
             foreach (var t in root.GetComponentsInChildren<Transform>(true))
@@ -1432,7 +1542,7 @@ namespace MindThePaws
         {
             tutorialStep = "Ritmul de calm";
             ui.Dialog.Show("Ceai cu Lumi", HoldHint, new[] { "Sari peste tutorial" }, false, CozyThemeArt.CupIcon);
-            var widgetPos = table + Vector3.up * 0.42f;
+            var widgetPos = table + Vector3.up * 0.52f;     // deasupra ceainicului (mai înalt acum)
             ui.Calibration.Show(widgetPos, head);
             cupActive = true;
             cupHolding = false;

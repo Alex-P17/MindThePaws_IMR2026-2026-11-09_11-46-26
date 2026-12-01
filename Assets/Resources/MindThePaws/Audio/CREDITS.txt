@@ -1,0 +1,22 @@
+Sunete descărcate din lista de resurse a proiectului (Tema 5 – Main Modules, secțiunea Sounds).
+Pixabay: Pixabay Content License (utilizare gratuită, fără atribuire obligatorie — o păstrăm aici din politețe).
+Freesound: licența fiecărui sunet e trecută mai jos (CC0 = domeniu public; CC BY 4.0 = atribuire obligatorie).
+
+fișier (cheie în joc)   sursă
+bark.mp3                "Friendly Small dog bark (1)" by Yodguard — Pixabay — https://pixabay.com/sound-effects/film-special-effects-friendly-small-dog-bark-1-535470/
+bark_2.mp3              "Friendly Small dog bark (2)" by Yodguard — Pixabay — https://pixabay.com/sound-effects/film-special-effects-friendly-small-dog-bark-2-535476/
+bark_yappy.mp3          "Small yappy dog bark" by MagiazzZ — Pixabay — https://pixabay.com/sound-effects/nature-small-yappy-dog-bark-548417/
+whine.mp3               "puppies whine and bark." by wings_of_freedom — Pixabay — https://pixabay.com/sound-effects/nature-puppies-whine-and-bark-462877/
+pop.mp3                 "Soap bubbles pop" by freesound_community — Pixabay — https://pixabay.com/sound-effects/film-special-effects-soap-bubbles-pop-96873/
+place.mp3               "Confirm Tap" by ExistentialTaco — Pixabay — https://pixabay.com/sound-effects/film-special-effects-confirm-tap-394001/
+chime.mp3               "UI Success Chime" by SoundShelfStudio — Pixabay — https://pixabay.com/sound-effects/technology-ui-success-chime-513565/
+windchime.mp3           "Wind Chimes 2" by keannix — Pixabay — https://pixabay.com/sound-effects/film-special-effects-wind-chimes-2-522921/
+steps.mp3               "Dog paws on a kitchen floor" by freesound_community — Pixabay — https://pixabay.com/sound-effects/household-dog-paws-on-a-kitchen-floor-80302/
+steps_2.mp3             "Dog_Walk2" by freesound_community — Pixabay — https://pixabay.com/sound-effects/film-special-effects-dog-walk2-40268/
+ding.mp3                "Ding" by DRAGON-STUDIO — Pixabay — https://pixabay.com/sound-effects/film-special-effects-ding-402325/
+calm_music.mp3          "Offroad Avenue" by Bellcoda — Freesound (CC0, previzualizare HQ) — https://freesound.org/people/Bellcoda/sounds/792178/
+click.mp3               "User Interface Elegant Wooden Confirmation Sound" by qubodup — Freesound (CC0) — https://freesound.org/people/qubodup/sounds/822568/
+boop.mp3                "wooden_ball_against_wooden_window_shade.wav" by joedeshon — Freesound (CC BY 4.0, ATRIBUIRE OBLIGATORIE) — https://freesound.org/people/joedeshon/sounds/117413/
+
+Variante: o cheie poate avea variante „cheie_2”, „cheie_3” (ex. bark / bark_2); jocul alege una la întâmplare.
+Ce lipsește (chaos_music, breath, poof, grow, purr, oops) e sintetizat automat la pornire.

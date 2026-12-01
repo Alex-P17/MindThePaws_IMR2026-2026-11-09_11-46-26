@@ -7,6 +7,8 @@ namespace MindThePaws
     /// Audio 3D, adăugat automat de MindThePawsGame.
     /// Pentru fiecare cheie (calm_music, chaos_music, poof, place, bark, purr, chime, grow, breath, oops)
     /// folosește fișierul din Resources/MindThePaws/Audio dacă există, altfel îl sintetizează în memorie la pornire.
+    /// Chei doar din fișier (fără sinteză; dacă lipsesc, tac): pop, ding, click, boop, whine, steps, windchime, bark_yappy.
+    /// Variante „cheie_2”, „cheie_3”… se aleg la întâmplare (vezi Audio/CREDITS.txt pentru surse).
     /// Muzica face crossfade între Calm / Chaos / Pătura Moale (merge și când jocul e pe pauză).
     /// </summary>
     public class AudioDirector : MonoBehaviour
@@ -83,6 +85,29 @@ namespace MindThePaws
             return c;
         }
 
+        readonly Dictionary<string, List<AudioClip>> variants = new Dictionary<string, List<AudioClip>>();
+
+        /// O cheie poate avea variante în Resources: „cheie”, „cheie_2”, „cheie_3”… (ex. bark / bark_2) — alegem una la
+        /// întâmplare, ca lătratul / pașii să nu sune identic de fiecare dată.
+        public AudioClip GetVariant(string key)
+        {
+            if (key == null) return null;
+            if (!variants.TryGetValue(key, out var list))
+            {
+                list = new List<AudioClip>();
+                var c = Get(key);
+                if (c != null) list.Add(c);
+                for (int i = 2; i <= 6; i++)
+                {
+                    var v = AutoAssetLoader.TryAudio(key + "_" + i);
+                    if (v == null) break;
+                    list.Add(v);
+                }
+                variants[key] = list;
+            }
+            return list.Count == 0 ? null : list[Random.Range(0, list.Count)];
+        }
+
         /// Asigură un AudioListener pe camera jucătorului (OVRCameraRig îl are de obicei).
         public void EnsureListener(Transform head)
         {
@@ -109,7 +134,7 @@ namespace MindThePaws
 
         public void PlayAt(string key, Vector3 pos, float volume, float pitch)
         {
-            var clip = Get(key);
+            var clip = GetVariant(key);
             if (clip == null) return;
             var go = new GameObject("Sfx_" + key);
             go.transform.position = pos;
@@ -131,7 +156,7 @@ namespace MindThePaws
 
         public void Play2D(string key, float volume, float pitch)
         {
-            var clip = Get(key);
+            var clip = GetVariant(key);
             if (clip == null) return;
             var go = new GameObject("Sfx2D_" + key);
             go.transform.SetParent(transform, false);

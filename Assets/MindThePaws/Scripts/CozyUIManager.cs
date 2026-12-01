@@ -613,8 +613,34 @@ namespace MindThePaws
             if (index < 0 || index >= buttons.Count || Chosen >= 0) return false;
             if (Time.unscaledTime - buttonsShownAt <= 0.5f) return false;
             Chosen = index;
-            AudioDirector.Sfx2D("chime", 0.5f, 1.15f);
+            AudioDirector.Sfx2D("click", 0.8f, 1f);
+            AudioDirector.Sfx2D("chime", 0.3f, 1.15f);
             return true;
+        }
+
+        Transform topOf;
+        float topH = 0.12f, topTimer;
+
+        /// Înălțimea lui Lumi (vârful modelului față de pivotul ei), recalculată de 2 ori pe secundă — merge cu orice model
+        /// și cu orice scară (iese mică din ceainic și crește, e mai mare la final).
+        float LumiTop(Transform lumi, float dt)
+        {
+            topTimer -= dt;
+            if (lumi != topOf || topTimer <= 0f)
+            {
+                topOf = lumi;
+                topTimer = 0.5f;
+                bool any = false;
+                float top = 0f;
+                foreach (var r in lumi.GetComponentsInChildren<Renderer>())
+                {
+                    if (r is ParticleSystemRenderer || r is LineRenderer || !r.enabled) continue;
+                    top = any ? Mathf.Max(top, r.bounds.max.y) : r.bounds.max.y;
+                    any = true;
+                }
+                if (any) topH = Mathf.Clamp(top - lumi.position.y, 0.05f, 0.6f);
+            }
+            return topH;
         }
 
         public void Tick(Transform head, Transform lumi, float dt, bool hidden)
@@ -646,14 +672,21 @@ namespace MindThePaws
                 pivot = new Vector2(1f, 0f);
                 scale = anchoredScale;
                 up = Vector3.up;
+                // dacă Lumi stă lângă punctul de ancorare (grădina), cartea urcă deasupra capului ei, ca să n-o acopere
+                if (lumiOn)
+                {
+                    var flat = lumi.position - pos; flat.y = 0f;
+                    if (flat.magnitude < 0.6f)
+                        pos.y = Mathf.Max(pos.y, lumi.position.y + LumiTop(lumi, dt) + 0.04f);
+                }
             }
             else if (Anchored && lumiOn)
             {
-                pos = lumi.position + Vector3.up * anchoredLift;
+                pos = lumi.position + Vector3.up * Mathf.Max(anchoredLift, LumiTop(lumi, dt) + 0.03f);
                 scale = anchoredScale;
                 up = Vector3.up;
             }
-            else if (lumiOn) pos = lumi.position + head.up * 0.12f + head.right * 0.09f;
+            else if (lumiOn) pos = lumi.position + head.up * (LumiTop(lumi, dt) + 0.02f) + head.right * 0.03f;   // deasupra capului ei
             else pos = head.TransformPoint(new Vector3(-0.26f, -0.12f, 0.95f));
             if (root.pivot != pivot) root.pivot = pivot;
             root.position = pos;

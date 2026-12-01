@@ -325,8 +325,8 @@ namespace MindThePaws
             PopCount++;
             CozyFx.Burst(at, new Color(0.85f, 0.95f, 1f), 16, 0.5f, 0.016f);
             CozyFx.Burst(at, new Color(1f, 0.9f, 0.98f), 10, 0.35f, 0.012f);
-            AudioDirector.Sfx("poof", at, 0.6f, 1.8f);
-            AudioDirector.Sfx("chime", at, 0.35f, 1.7f);
+            AudioDirector.Sfx("pop", at, 0.8f, Random.Range(0.95f, 1.15f));
+            AudioDirector.Sfx("chime", at, 0.18f, 1.7f);
             Confetti(at, head);
             b.go.SetActive(false);
             b.respawnAt = Time.time + bubbleRespawnSeconds;
@@ -521,10 +521,18 @@ namespace MindThePaws
         public float speed = 1.1f;
         public float radius = 0.55f;
         float angle;
+        float stepTimer = 0.5f;
 
         void Update()
         {
             if (head == null) return;
+            // tropăitul de lăbuțe pe parchet (audio 3D: se aude cum aleargă în jurul tău)
+            stepTimer -= Time.deltaTime;
+            if (stepTimer <= 0f)
+            {
+                stepTimer = Random.Range(1.4f, 2.6f);
+                AudioDirector.Sfx("steps", transform.position, 0.5f, Random.Range(1.05f, 1.3f));
+            }
             angle += speed / radius * Time.deltaTime;
             var c = new Vector3(head.position.x, floorY, head.position.z);
             var pos = c + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * radius;
@@ -540,6 +548,8 @@ namespace MindThePaws
         public Transform head;
         NativeAnim native;
 
+        float whineTimer = 2.5f;
+
         void Start()
         {
             native = GetComponent<NativeAnim>();
@@ -548,6 +558,13 @@ namespace MindThePaws
         void Update()
         {
             if (head == null) return;
+            // Fasolică „Lipicioasa” scâncește din când în când, cerând mângâieri (tentație emoțională)
+            whineTimer -= Time.deltaTime;
+            if (whineTimer <= 0f)
+            {
+                whineTimer = Random.Range(7f, 12f);
+                AudioDirector.Sfx("whine", transform.position + Vector3.up * 0.2f, 0.45f, Random.Range(1.0f, 1.15f));
+            }
             var d = head.position - transform.position;
             d.y = 0f;
             if (d.sqrMagnitude < 1e-4f) return;
@@ -767,7 +784,7 @@ namespace MindThePaws
         {
             var basePos = transform.position;
             var snout = transform.TransformPoint(snoutLocal);
-            AudioDirector.Sfx("bark", snout, 1f, Random.Range(0.95f, 1.12f));
+            AudioDirector.Sfx(Random.value < 0.5f ? "bark_yappy" : "bark", snout, 0.9f, Random.Range(0.95f, 1.12f));
             for (int i = 0; i < 3; i++)
             {
                 StartCoroutine(Ring(i));

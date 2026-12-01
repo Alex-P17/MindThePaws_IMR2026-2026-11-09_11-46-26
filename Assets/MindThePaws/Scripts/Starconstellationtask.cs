@@ -467,6 +467,7 @@ namespace MindThePaws
                 Paint(best, Gold);
                 CozyFx.Burst(pts[best], Gold, 18, 0.35f, 0.02f);
                 AudioDirector.Sfx("chime", pts[best], 0.75f, 1.05f + 0.14f * progress);
+                AudioDirector.Sfx("ding", pts[best], 0.45f, 1.1f + 0.08f * progress);
                 if (progress > 0 && progress - 1 < seq.Count) StartCoroutine(LightLink(seq[progress - 1], best));
                 progress++;
                 status = $"Bravo! ({progress}/{seq.Count})";

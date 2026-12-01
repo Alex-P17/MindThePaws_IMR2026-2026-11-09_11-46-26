@@ -20,10 +20,10 @@ namespace MindThePaws
         {
             { "mug", 0.12f }, { "keys", 0.12f }, { "diary", 0.14f }, { "glasses", 0.13f }, { "glove", 0.12f }, { "lantern", 0.16f },
             { "corgi_mochi", 0.46f }, { "corgi_gogoasa", 0.5f }, { "corgi_fasolica", 0.46f }, { "corgi_thief", 0.28f }, { "corgi_clingy", 0.26f }, { "corgi_barker", 0.44f },
-            { "spirit_cat", 0.26f }, { "fairy_lumi", 0.18f },
+            { "spirit_cat", 0.26f }, { "fairy_lumi", 0.22f },
             { "paw", 0.09f }, { "flower", 0.30f }, { "star_jar", 0.22f }, { "constellation_star", 0.10f },
             { "bakery_plate", 0.62f }, { "cookie_star", 0.075f }, { "cookie_paw", 0.075f }, { "cookie_heart", 0.075f },
-            { "kettle", 0.24f }, { "tea_cup", 0.14f }
+            { "kettle", 0.4f }, { "tea_cup", 0.14f }
         };
 
         public static float SizeFor(string key, float fallback = 0.15f)
@@ -71,6 +71,7 @@ namespace MindThePaws
             foreach (var cam in inst.GetComponentsInChildren<Camera>(true)) Object.Destroy(cam.gameObject);
             foreach (var l in inst.GetComponentsInChildren<Light>(true)) Object.Destroy(l.gameObject);
 
+            ApplyBakedTextures(inst, key);
             Normalize(root.transform, holder.transform, size > 0f ? size : SizeFor(key), byHeight);
 
             if (isDecoy)
@@ -83,6 +84,57 @@ namespace MindThePaws
 
             if (isGhost) CozyFx.ApplyGhost(root);
             return root;
+        }
+
+        static readonly Dictionary<string, Texture2D> texCache = new Dictionary<string, Texture2D>();
+
+        static Texture2D BakedTex(string name)
+        {
+            if (texCache.TryGetValue(name, out var t)) return t;
+            try { t = Resources.Load<Texture2D>(ModelsPath + name); } catch { t = null; }
+            texCache[name] = t;          // memorăm și lipsa
+            return t;
+        }
+
+        /// Texturile PBR „coapte” din Blender, puse lângă model: <cheie>_basecolor (+ _normal, _mask = metalic/netezime).
+        /// Le aplicăm din cod pe toate materialele modelului, ca să nu depindem de setările de import ale FBX-ului.
+        public static void ApplyBakedTextures(GameObject go, string key)
+        {
+            if (go == null || string.IsNullOrEmpty(key)) return;
+            foreach (var r in go.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r is ParticleSystemRenderer) continue;
+                // întâi texturile piesei (<cheie>_<NumePiesă>_basecolor, ex. fairy_lumi_Lumi_Fairy_…), apoi cele comune
+                string per = key + "_" + r.gameObject.name;
+                bool own = BakedTex(per + "_basecolor") != null;
+                string pre = own ? per : key;
+                var baseTex = BakedTex(pre + "_basecolor");
+                if (baseTex == null) continue;
+                var nrm = BakedTex(pre + "_normal");
+                var mask = BakedTex(pre + "_mask");
+                foreach (var m in r.materials)
+                {
+                    if (m == null) continue;
+                    if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", baseTex);
+                    if (m.HasProperty("_MainTex")) m.SetTexture("_MainTex", baseTex);
+                    if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Color.white);
+                    if (m.HasProperty("_Color")) m.SetColor("_Color", Color.white);
+                    if (nrm != null && m.HasProperty("_BumpMap"))
+                    {
+                        m.SetTexture("_BumpMap", nrm);
+                        if (m.HasProperty("_BumpScale")) m.SetFloat("_BumpScale", 1f);
+                        m.EnableKeyword("_NORMALMAP");
+                    }
+                    if (mask != null && m.HasProperty("_MetallicGlossMap"))
+                    {
+                        m.SetTexture("_MetallicGlossMap", mask);
+                        if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 1f);
+                        if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 1f);
+                        if (m.HasProperty("_SmoothnessTextureChannel")) m.SetFloat("_SmoothnessTextureChannel", 0f);
+                        m.EnableKeyword("_METALLICSPECGLOSSMAP");
+                    }
+                }
+            }
         }
 
         static void Normalize(Transform root, Transform holder, float target, bool byHeight)
